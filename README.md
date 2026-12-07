@@ -1,0 +1,71 @@
+# anan-newbrain
+
+跨三家（Claude ／ Gemini ／ Codex）底層全域分工開發框架。將「需求發想與規格」、「程式實作與雲端整合」、「獨立品質審查」拆給三個不同環境各司其職，統一掛載於系統家目錄（User Scope），讓所有業務專案保持乾淨、零重複設定檔。
+
+## 設計原則
+
+- **底層全域共用**：規則與 Skill 統一收在系統底層（`~/.claude`、`~/.gemini`、`~/.codex`），裝一次全專案繼承，不汙染個別業務專案目錄
+- **異質專職分工**：依各家強項切分職責，補丁與技術 Skill 各自隔離，不把無關細節塞進同一個 Context
+- **榫卯式組合**：流程紀律 Skill 與領域技術 Skill（如 Google 官方 GCP Skills）分離管理，按需觸發
+- **全正體中文**：自訂流程規範與交接產出統一使用正體中文與台灣技術術語
+
+## 三方分工架構
+
+| 環境端點 | 底層掛載位置 | 核心職責 | 掛載內容 |
+|---|---|---|---|
+| **Claude** | `~/.claude/` | 需求探索、產品發想、規格撰寫、定義驗收標準 | `claude/CLAUDE.md` ＋ 發想／計畫類 Skills |
+| **G 家（Gemini）** | `~/.gemini/` | 依規格分段寫 Code、串接 GCP 服務、執行本地測試驗證 | `gemini/GEMINI.md` ＋ 實作驗證 Skills ＋ **6 大 Google 官方技術 Skills** |
+| **Codex** | `~/.codex/` | 獨立審查 Git Diff、對照規格挑出邏輯／邊界／資安問題 | `codex/AGENTS.md` ＋ 審查類 Skills |
+
+## 目錄結構
+
+```text
+anan-newbrain/
+├── claude/                              # 規格與發想端（對應 ~/.claude/）
+│   ├── CLAUDE.md
+│   └── skills/                          # 待逐步新增自訂發想與計畫 Skills
+├── gemini/                              # 主力實作端（對應 ~/.gemini/）
+│   ├── GEMINI.md
+│   └── skills/                          # 內建官方 GCP / Gemini Skills + 待新增自訂執行 Skills
+│       ├── cloud-run-basics/
+│       ├── google-cloud-storage-basics/
+│       ├── firebase-basics/
+│       ├── firebase-firestore/
+│       ├── google-cloud-recipe-auth/
+│       ├── gemini-api-dev/
+│       └── THIRD_PARTY_NOTICES.md
+└── codex/                               # 獨立審查端（對應 ~/.codex/）
+    ├── AGENTS.md
+    └── skills/                          # 待逐步新增自訂審查 Skills
+```
+
+## 已整合之 Google 官方技術 Skills（`gemini/skills/`）
+
+針對全套 GCP 後端與雲端部署場景，預先收錄以下 6 個官方模組：
+
+| Skill 名稱 | 來源儲存庫 | 涵蓋範圍 |
+|---|---|---|
+| `cloud-run-basics` | `google/skills` | Cloud Run 容器部署、Concurrency、環境變數與網路設定 |
+| `google-cloud-storage-basics` | `google/skills` | GCS 儲存桶架構、物件讀寫與權限控管 |
+| `firebase-basics` | `google/skills` | Firebase 專案初始化、CLI 與本地 Emulator 環境配置 |
+| `firebase-firestore` | `firebase/agent-skills` | Firestore 資料建模、複合索引、Transaction 與 Python / Web SDK 規範 |
+| `google-cloud-recipe-auth` | `google/skills` | GCP IAM 認證授權、ADC 與 Service Account 最小權限原則 |
+| `gemini-api-dev` | `google-gemini/gemini-skills` | 新版 `google-genai` SDK 串接與結構化輸出規範 |
+
+## 底層掛載概念
+
+將本專案 Clone 至本機後，可透過軟連結（Symlink）將三個目錄內的入口檔與 `skills/` 分別對應至系統家目錄：
+
+- `claude/*` → `~/.claude/`
+- `gemini/*` → `~/.gemini/`
+- `codex/*` → `~/.codex/`
+
+掛載完成後，在任何業務專案資料夾啟動對應工具，即自動套用各自的角色規範與技術模組。
+
+## 授權
+
+MIT License（詳見 [LICENSE](LICENSE)）。
+
+設計精神來自阿童的 [tsunu-superpowers](https://github.com/Tsun-u/tsunu-superpowers)（MIT License；原設計精神 fork 自 [superpowers](https://github.com/obra/superpowers)），完全獨立實作。
+
+`gemini/skills/` 內收錄之 Google 與 Firebase 官方技術模組採用 Apache License 2.0（詳見 [THIRD_PARTY_NOTICES.md](gemini/skills/THIRD_PARTY_NOTICES.md)）。
