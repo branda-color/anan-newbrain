@@ -16,12 +16,15 @@ FINDING_ID = re.compile(r"F-\d+")
 def split_sections(text):
     """依三方段落標題切段，回傳 [(作者, 段落內各行)]；程式碼圍欄內是範例，整段略過不解析。"""
     sections = []
-    in_fence = False
+    fence = ""
     for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
             continue
-        if in_fence:
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
             continue
         heading = SECTION_HEADING.match(line)
         if heading:
@@ -73,9 +76,17 @@ def collect_records(sections):
     finding_to_acs = {}
     # 跨輪保留尚未關閉的發現 {F 編號: 判定}，直到 Codex 在某輪標為通過或已修正
     open_findings = {}
+    # Gemini 已交付修正或反證、尚待 Codex 複審的發現
+    delivered_findings = set()
 
     def record(ac_id):
         return records.setdefault(ac_id, {"text": "（規格段未定義）", "events": []})
+
+    def remaining(ac_id):
+        return sorted(
+            (f for f in open_findings if ac_id in finding_to_acs.get(f, ())),
+            key=lambda f: int(f[2:]),
+        )
 
     for author, lines in sections:
         if author == "Claude 規格":
@@ -85,9 +96,25 @@ def collect_records(sections):
                     continue
                 item_id, action, note, body = item.groups()
                 if item_id.startswith("F-"):
-                    # 使用者裁決撤回的發現不再算未關閉；裁決維持則留給 Codex 下一輪判定
-                    if action == "裁決" and "撤回" in body:
-                        open_findings.pop(item_id, None)
+                    # 撤回關閉發現；維持則發現仍未解，Gemini 須照原發現修正。
+                    # 裁決後重算受影響的 AC：還有未交付修正的發現就退回 Gemini，只剩已交付待審的發現則等 Codex
+                    ruling = body.lstrip()
+                    if action == "裁決" and item_id in open_findings and ruling.startswith(("撤回", "維持")):
+                        if ruling.startswith("撤回"):
+                            del open_findings[item_id]
+                        delivered_findings.discard(item_id)
+                        for ac_id in finding_to_acs.get(item_id, ()):
+                            events = record(ac_id)["events"]
+                            if events[-1][0] == "規格":
+                                continue
+                            outstanding = remaining(ac_id)
+                            needs_fix = [f for f in outstanding if f not in delivered_findings]
+                            if needs_fix:
+                                events.append(("審查", worst(*(open_findings[f] for f in needs_fix)), needs_fix))
+                            elif outstanding:
+                                events.append(("交付", "", []))
+                            else:
+                                events.append(("裁決", "撤回", []))
                     continue
                 if item_id.startswith("Q-"):
                     if action == "定案":
@@ -102,12 +129,16 @@ def collect_records(sections):
 
         elif author == "Gemini 交付":
             # 複審時 Gemini 可能只寫 F-XX，透過先前 Codex 表格的對應關係找回 AC
-            delivered = set()
+            delivered_acs = set()
             for cells in table_rows(lines):
-                delivered.update(AC_ID.findall(cells[0]))
+                row_acs = AC_ID.findall(cells[0])
+                row_findings = FINDING_ID.findall(" ".join(cells))
+                delivered_acs.update(row_acs)
                 for finding in FINDING_ID.findall(cells[0]):
-                    delivered.update(finding_to_acs.get(finding, set()))
-            for ac_id in sorted(delivered):
+                    delivered_acs.update(finding_to_acs.get(finding, set()))
+                # 只寫 AC 沒寫 F 的列視為整條重交，該 AC 的未解發現都等 Codex 複審
+                delivered_findings.update(row_findings or [f for ac_id in row_acs for f in remaining(ac_id)])
+            for ac_id in sorted(delivered_acs):
                 record(ac_id)["events"].append(("交付", "", []))
 
         else:
@@ -133,6 +164,7 @@ def collect_records(sections):
                 for ac_id in ac_ids:
                     round_verdicts[ac_id] = worst(round_verdicts.get(ac_id, "通過"), verdict)
                 for finding in row_findings:
+                    delivered_findings.discard(finding)
                     if verdict == "通過":
                         open_findings.pop(finding, None)
                     else:
@@ -140,13 +172,12 @@ def collect_records(sections):
 
             # 本輪沒被提到的舊發現仍未關閉，一併計入該 AC 的判定
             for ac_id, verdict in round_verdicts.items():
-                still_open = sorted(
-                    (finding for finding in open_findings if ac_id in finding_to_acs.get(finding, ())),
-                    key=lambda finding: int(finding[2:]),
-                )
+                still_open = remaining(ac_id)
                 for finding in still_open:
                     verdict = worst(verdict, open_findings[finding])
                 record(ac_id)["events"].append(("審查", verdict, still_open))
+                # Codex 已審過這條 AC，仍未解的發現回到待 Gemini 修正
+                delivered_findings.difference_update(still_open)
 
     return records, open_blockers
 
@@ -189,7 +220,7 @@ def current_holder(sections):
     return "無法判讀（缺少整體結論）"
 
 
-def ac_status(entry, blockers, waiting_for_user):
+def ac_status(entry, blockers, holder):
     """以該條 AC 最後一筆紀錄決定狀態；未定案的阻擋問題優先於其他紀錄。"""
     source, action, findings = entry["events"][-1]
     if source == "規格" and action == "作廢":
@@ -197,8 +228,12 @@ def ac_status(entry, blockers, waiting_for_user):
     if blockers:
         return f"規格待確認（{'、'.join(blockers)} 阻擋中）"
     if source == "規格":
-        return "規格待確認（待使用者定案）" if waiting_for_user else "待 Gemini 實作"
+        return "規格待確認（待使用者定案）" if holder.startswith("使用者") else "待 Gemini 實作"
+    if source == "裁決":
+        return "發現已撤回，待 Codex 確認"
     if source == "交付":
+        if holder == "使用者（待裁決）":
+            return "Gemini 已交付，整單待使用者裁決"
         return "Gemini 已交付，待 Codex 審查"
     if action == "通過":
         return "Codex 審查通過"
@@ -217,13 +252,12 @@ def report_issue(path):
     sections = split_sections(path.read_text(encoding="utf-8-sig"))
     records, open_blockers = collect_records(sections)
     holder = current_holder(sections)
-    waiting_for_user = holder.startswith("使用者")
 
     lines = [f"{path.name}｜目前輪到：{holder}"]
     for ac_id in sorted(records, key=lambda ac: int(ac[3:])):
         entry = records[ac_id]
         blockers = sorted(q_id for q_id, ac_ids in open_blockers.items() if ac_id in ac_ids)
-        lines.append(f"  {ac_id} {shorten(entry['text'])} → {ac_status(entry, blockers, waiting_for_user)}")
+        lines.append(f"  {ac_id} {shorten(entry['text'])} → {ac_status(entry, blockers, holder)}")
     for q_id, ac_ids in sorted(open_blockers.items()):
         if not ac_ids:
             lines.append(f"  注意：{q_id} 標了阻擋但沒寫影響哪些 AC")
