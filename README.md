@@ -36,7 +36,8 @@ anan-newbrain/
 │       └── THIRD_PARTY_NOTICES.md
 └── codex/                               # 獨立審查端（對應 ~/.codex/）
     ├── AGENTS.md
-    └── skills/                          # 待逐步新增自訂審查 Skills
+    └── skills/
+        └── anan-review/                 # 逐條驗收，審查與複審寫回原 issue MD
 ```
 
 ## 已整合之 Google 官方技術 Skills（`gemini/skills/`）
@@ -63,6 +64,8 @@ anan-newbrain/
 掛載完成後，在任何業務專案資料夾啟動對應工具，即自動套用各自的角色規範與技術模組。
 
 ## 授權
+
+Codex 的 [anan-review](codex/skills/anan-review/SKILL.md) 參考 fortes1219 的獨立審查與驗收證據設計，依本專案的共用 issue MD 流程獨立撰寫。[Review Bridge](https://github.com/fortes1219/review-bridge) · [上游 MIT 授權](https://github.com/fortes1219/review-bridge/blob/master/LICENSE)
 
 MIT License（詳見 [LICENSE](LICENSE)）。
 
