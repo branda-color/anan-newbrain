@@ -1,0 +1,129 @@
+# anan-newbrain 使用說明
+
+三家各做一件事，靠業務專案裡的同一份 issue 檔交接。三家不會互相呼叫，**每次交棒都由你轉交**。
+
+| 角色 | 做什麼 | 寫在 issue 檔的哪裡 |
+|---|---|---|
+| Claude | 跟你對焦需求、寫規格與驗收條件（`AC-XX`）、整理待決問題（`Q-XX`）給你拍板 | `### Claude 規格｜第 N 版` |
+| Gemini | 照規格實作、跑測試、記下受測版本 | `### Gemini 交付｜第 N 輪` |
+| Codex | 比對版本、逐條審查，問題編為 `F-XX` | `### Codex 審查｜第 N 輪` |
+
+---
+
+## 一、每台電腦做一次
+
+### 1. 確認 Python
+
+在新開的 PowerShell 執行：
+
+```powershell
+python --version
+```
+
+- 有印出版本（3.10 以上）就好。
+- **什麼都沒印**：抓到的是 Windows 商店的空殼。到「設定 → 應用程式 → 進階應用程式設定 → 應用程式執行別名」，關掉 `python.exe` 和 `python3.exe` 兩個，重開 PowerShell 再試。或者，下面所有指令的 `python` 都改成 `py`。
+
+### 2. 取得 anan-newbrain
+
+```powershell
+git clone https://github.com/branda-color/anan-newbrain.git "$HOME\anan-newbrain"
+```
+
+之後規則有更新，在這個資料夾 `git pull` 即可。下文用 `<ANAN>` 代表這個路徑（家裡是 `C:\Users\User\anan-newbrain`）。
+
+### 3. 掛載（流程測順之後再做）
+
+測試期間**不用掛載**，照第三節的開場白直接指定檔案路徑即可。確定要長期使用時，再把各家的 Skill 用資料夾捷徑（Junction）連過去，不需要系統管理員權限：
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills", "$HOME\.codex\skills", "$HOME\.gemini\skills"
+```
+
+```powershell
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\anan-spec" -Target "$HOME\anan-newbrain\claude\skills\anan-spec"
+```
+
+```powershell
+New-Item -ItemType Junction -Path "$HOME\.codex\skills\anan-review" -Target "$HOME\anan-newbrain\codex\skills\anan-review"
+```
+
+```powershell
+New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME\anan-newbrain\gemini\skills\anan-dev"
+```
+
+入口檔不要用捷徑蓋掉，原本已有內容的話會被覆蓋：
+
+- `~/.claude/CLAUDE.md`：在檔案最後加一行 `@C:/Users/<你的帳號>/anan-newbrain/claude/CLAUDE.md`。
+- `~/.gemini/GEMINI.md`：同樣加一行 `@` 引用 `<ANAN>/gemini/GEMINI.md`。
+- `~/.codex/AGENTS.md`：沒有這個檔就直接複製 `<ANAN>\codex\AGENTS.md` 過去；已經有的話，把內容貼到最後。複製的檔案不會跟著 `git pull` 更新，規則改了要重新複製。
+
+掛完後各開一次工具，問它「你有哪些 Skill／讀到哪些全域規則」確認有載入；各家工具改版可能調整讀取位置，以當下實際結果為準。
+
+---
+
+## 二、每個業務專案做一次
+
+1. **issue 放在 `docs/issues/`**，檔名 `YYYY-MM-DD-功能短名.md`（英文小寫加連字號），跟程式碼一起進 Git。第一次開單時 Claude 會建立。
+2. **測試產生的檔案要被 `.gitignore` 排除**（覆蓋率報告、快取、暫存資料庫等）。沒排除的話，Gemini 測試前後的指紋永遠對不上。
+3. **流程腳本一律在主機上跑，不要放進容器**。專案自己的測試可以照原本習慣在容器裡跑；但 `work_version.py` 取樣必須三次都在同一個環境，主機與容器的 git 對換行的看法不同，指紋會對不上。
+
+---
+
+## 三、每張單怎麼走
+
+三家都在**業務專案根目錄**開。下面的開場白是「未掛載」版本；掛載後可以省略「先讀…」那段。
+
+### 步驟 1：Claude 開單
+
+> 先讀 `<ANAN>\claude\CLAUDE.md` 和 `<ANAN>\claude\skills\anan-spec\SKILL.md`。我要開一張單：<需求描述>
+
+Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。還有阻擋問題時，交棒是「待使用者定案」。
+
+### 步驟 2：你拍板
+
+跟 Claude 討論阻擋的 `Q-XX`，你決定後 Claude 追加新版規格，交棒改成「交 Gemini 實作」。
+
+### 步驟 3：Gemini 實作
+
+> 先讀 `<ANAN>\gemini\GEMINI.md` 和 `<ANAN>\gemini\skills\anan-dev\SKILL.md`。用工單交付模式，依 `docs/issues/<檔名>.md` 實作。
+
+完成後檢查交付段有沒有：交棒欄、測前與測後兩筆 `work_version.py` 輸出、逐條 AC 的交付表、實際跑過的測試命令與結果。
+
+### 步驟 4：Codex 審查
+
+> 先讀 `<ANAN>\codex\AGENTS.md` 和 `<ANAN>\codex\skills\anan-review\SKILL.md`。審查 `docs/issues/<檔名>.md` 最新一輪的 Gemini 交付。
+
+完成後檢查審查段有沒有：整體結論、三筆指紋比對結果、逐條判定表、問題的 `F-XX` 編號。
+
+### 步驟 5：看結論決定下一步
+
+| Codex 整體結論 | 你接著做 |
+|---|---|
+| 需修正 | 回 Gemini：「處理 `docs/issues/<檔名>.md` 最新一輪審查的 F-XX」 |
+| 待補證據 | 看缺什麼證據，通常回 Gemini 補測 |
+| 通過 | 結案 |
+
+Gemini 對某個 `F-XX` 有異議時，交付段的交棒會寫「待使用者裁決」。這時**不要送 Codex**，先回 Claude：「裁決 `docs/issues/<檔名>.md` 的 F-XX 爭議」。你決定維持或撤回後，Claude 會把交棒改成交給 Gemini 或 Codex。
+
+---
+
+## 四、不知道輪到誰：跑掃描
+
+在業務專案根目錄：
+
+```powershell
+python "<ANAN>\claude\skills\anan-spec\scripts\issue_status.py"
+```
+
+輸出每張單目前輪到誰、每條 AC 的狀態，最後一行是**需要你處理的單**。腳本只讀不寫。
+
+---
+
+## 五、常見狀況
+
+| 狀況 | 原因與處理 |
+|---|---|
+| 掃描出現「無法判讀」或「注意」 | 有段落格式跟規則不符（標題、交棒欄、表格第一欄）。直接打開 issue 看，請寫錯的那一家在下一段補正，不要回頭改舊段落 |
+| Gemini 測前測後指紋不一致 | 測試產生了沒被忽略的檔案，或測試期間程式被改動。前者補 `.gitignore`，後者重測 |
+| Codex 說指紋跟交付不符 | Gemini 交付後有人動過程式。讓 Codex 對目前版本補測，或退回 Gemini 重交 |
+| `python` 指令沒反應 | 見第一節第 1 點 |
