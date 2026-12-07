@@ -156,11 +156,16 @@ def current_holder(sections):
         if "Gemini" in value:
             return "Gemini（待實作）"
         return "無法判讀（缺少交棒欄）"
-    if "需修正" in value or "未通過" in value:
+    # 需修正與待裁決可能同時出現，兩方都要列出，避免使用者漏看裁決
+    needs_fix = "需修正" in value or "未通過" in value
+    needs_ruling = "待定案" in value or "待裁決" in value
+    if needs_fix and needs_ruling:
+        return "Gemini（待修正）、使用者（待裁決）"
+    if needs_fix:
         return "Gemini（待修正）"
     if "待補證據" in value:
         return "使用者（待補證據）"
-    if "待定案" in value or "待裁決" in value:
+    if needs_ruling:
         return "使用者（待裁決）"
     if "通過" in value:
         return "結案"
@@ -205,7 +210,7 @@ def report_issue(path):
     for q_id, ac_ids in sorted(open_blockers.items()):
         if not ac_ids:
             lines.append(f"  注意：{q_id} 標了阻擋但沒寫影響哪些 AC")
-    return lines, waiting_for_user or bool(open_blockers)
+    return lines, "使用者" in holder or bool(open_blockers)
 
 
 def main():
