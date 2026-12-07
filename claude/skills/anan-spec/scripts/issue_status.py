@@ -6,7 +6,7 @@ from pathlib import Path
 
 SECTION_HEADING = re.compile(r"^###\s*(Claude 規格|Gemini 交付|Codex 審查)\s*[｜|]")
 SPEC_ITEM = re.compile(
-    r"^\s*-\s*\*\*(AC-\d+|Q-\d+)\s*(修改為|新增|作廢|定案)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
+    r"^\s*-\s*\*\*(AC-\d+|Q-\d+|F-\d+)\s*(修改為|新增|作廢|定案|裁決)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
 )
 META_FIELD = re.compile(r"^\s*-\s*\*{0,2}(交棒|整體結論)\*{0,2}\s*[：:]\*{0,2}\s*(.*)")
 AC_ID = re.compile(r"AC-\d+")
@@ -14,13 +14,16 @@ FINDING_ID = re.compile(r"F-\d+")
 
 
 def split_sections(text):
-    """依三方段落標題切段，回傳 [(作者, 段落內各行)]；程式碼圍欄內的行不當成標題。"""
+    """依三方段落標題切段，回傳 [(作者, 段落內各行)]；程式碼圍欄內是範例，整段略過不解析。"""
     sections = []
     in_fence = False
     for line in text.splitlines():
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
-        heading = None if in_fence else SECTION_HEADING.match(line)
+            continue
+        if in_fence:
+            continue
+        heading = SECTION_HEADING.match(line)
         if heading:
             sections.append((heading.group(1), []))
         elif sections:
@@ -54,6 +57,10 @@ VERDICT_MAP = (
 VERDICT_PRIORITY = {"通過": 0, "證據不足": 1, "未通過": 2}
 
 
+def worst(*verdicts):
+    return max(verdicts, key=VERDICT_PRIORITY.get)
+
+
 def collect_records(sections):
     """依段落先後整理每條 AC 的紀錄，並找出尚未定案的阻擋問題。
 
@@ -64,6 +71,8 @@ def collect_records(sections):
     records = {}
     open_blockers = {}
     finding_to_acs = {}
+    # 跨輪保留尚未關閉的發現 {F 編號: 判定}，直到 Codex 在某輪標為通過或已修正
+    open_findings = {}
 
     def record(ac_id):
         return records.setdefault(ac_id, {"text": "（規格段未定義）", "events": []})
@@ -75,6 +84,11 @@ def collect_records(sections):
                 if not item:
                     continue
                 item_id, action, note, body = item.groups()
+                if item_id.startswith("F-"):
+                    # 使用者裁決撤回的發現不再算未關閉；裁決維持則留給 Codex 下一輪判定
+                    if action == "裁決" and "撤回" in body:
+                        open_findings.pop(item_id, None)
+                    continue
                 if item_id.startswith("Q-"):
                     if action == "定案":
                         open_blockers.pop(item_id, None)
@@ -99,7 +113,6 @@ def collect_records(sections):
         else:
             # 同一輪複審若同一條 AC 拆成多個 F-XX 列，以最嚴格判定為準（未通過 > 證據不足 > 通過）
             round_verdicts = {}
-            round_open_findings = {}
             for cells in table_rows(lines):
                 if len(cells) < 2:
                     continue
@@ -117,19 +130,23 @@ def collect_records(sections):
                 ac_ids = set(explicit_acs)
                 for finding in FINDING_ID.findall(cells[0]):
                     ac_ids.update(finding_to_acs.get(finding, set()))
-                for ac_id in sorted(ac_ids):
-                    prev = round_verdicts.get(ac_id)
-                    if prev is None or VERDICT_PRIORITY[verdict] > VERDICT_PRIORITY[prev]:
-                        round_verdicts[ac_id] = verdict
-                    if verdict != "通過":
-                        bucket = round_open_findings.setdefault(ac_id, [])
-                        for finding in row_findings:
-                            if finding not in bucket:
-                                bucket.append(finding)
+                for ac_id in ac_ids:
+                    round_verdicts[ac_id] = worst(round_verdicts.get(ac_id, "通過"), verdict)
+                for finding in row_findings:
+                    if verdict == "通過":
+                        open_findings.pop(finding, None)
+                    else:
+                        open_findings[finding] = verdict
+
+            # 本輪沒被提到的舊發現仍未關閉，一併計入該 AC 的判定
             for ac_id, verdict in round_verdicts.items():
-                record(ac_id)["events"].append(
-                    ("審查", verdict, round_open_findings.get(ac_id, []))
+                still_open = sorted(
+                    (finding for finding in open_findings if ac_id in finding_to_acs.get(finding, ())),
+                    key=lambda finding: int(finding[2:]),
                 )
+                for finding in still_open:
+                    verdict = worst(verdict, open_findings[finding])
+                record(ac_id)["events"].append(("審查", verdict, still_open))
 
     return records, open_blockers
 
@@ -139,10 +156,7 @@ def current_holder(sections):
     if not sections:
         return "無法判讀（找不到三方段落標題）"
     author, lines = sections[-1]
-    if author == "Gemini 交付":
-        return "Codex（待審查）"
-
-    target = "交棒" if author == "Claude 規格" else "整體結論"
+    target = "整體結論" if author == "Codex 審查" else "交棒"
     value = ""
     for line in lines:
         matched = META_FIELD.match(line)
@@ -150,12 +164,15 @@ def current_holder(sections):
             value = matched.group(2)
             break
 
-    if author == "Claude 規格":
+    if author != "Codex 審查":
         if "待使用者" in value:
-            return "使用者（待定案）"
+            return "使用者（待裁決）" if "裁決" in value else "使用者（待定案）"
+        if "Codex" in value:
+            return "Codex（待審查）"
         if "Gemini" in value:
             return "Gemini（待實作）"
-        return "無法判讀（缺少交棒欄）"
+        # 交棒欄加入前的舊交付紀錄沒有這欄，沿用「交付後輪到 Codex」
+        return "Codex（待審查）" if author == "Gemini 交付" else "無法判讀（缺少交棒欄）"
     # 需修正與待裁決可能同時出現，兩方都要列出，避免使用者漏看裁決
     needs_fix = "需修正" in value or "未通過" in value
     needs_ruling = "待定案" in value or "待裁決" in value
