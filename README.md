@@ -13,7 +13,7 @@
 
 | 環境端點 | 底層掛載位置 | 核心職責 | 掛載內容 |
 |---|---|---|---|
-| **Claude** | `~/.claude/` | 需求探索、產品發想、規格撰寫、定義驗收標準 | `claude/CLAUDE.md` ＋ 發想／計畫類 Skills |
+| **Claude** | `~/.claude/` | 需求探索、產品發想、規格撰寫、定義驗收標準 | `claude/CLAUDE.md` ＋ `anan-spec` 開單與規格變更 Skill |
 | **G 家（Gemini）** | `~/.gemini/` | 依規格分段寫 Code、串接 GCP 服務、執行本地測試驗證 | `gemini/GEMINI.md` ＋ 實作驗證 Skills ＋ **6 大 Google 官方技術 Skills** |
 | **Codex** | `~/.codex/` | 獨立審查 Git Diff、對照規格挑出邏輯／邊界／資安問題 | `codex/AGENTS.md` ＋ 審查類 Skills |
 
@@ -23,7 +23,8 @@
 anan-newbrain/
 ├── claude/                              # 規格與發想端（對應 ~/.claude/）
 │   ├── CLAUDE.md
-│   └── skills/                          # 待逐步新增自訂發想與計畫 Skills
+│   └── skills/
+│       └── anan-spec/                   # 共用 issue MD 開單、規格變更與逐條 AC 進度掃描
 ├── gemini/                              # 主力實作端（對應 ~/.gemini/）
 │   ├── GEMINI.md
 │   └── skills/                          # 主力實作交付 Skill + 6 大 Google 官方技術 Skills
@@ -39,6 +40,20 @@ anan-newbrain/
     ├── AGENTS.md
     └── skills/
         └── anan-review/                 # 逐條驗收，審查與複審寫回原 issue MD
+```
+
+## 共用 Issue 協作流程
+
+三方以業務專案內 `docs/issues/<YYYY-MM-DD>-<功能短名>.md` 為唯一交接紀錄，各自只在檔尾追加自己的段落：
+
+1. **Claude 規格**：與使用者對焦後開單，驗收條件編為 `AC-XX`、待決問題編為 `Q-XX`；仍有阻擋問題時交棒為「待使用者定案」。
+2. **Gemini 交付**：使用者定案、交棒改為「交 Gemini 實作」後領單，完成實作與測試再追加交付紀錄。
+3. **Codex 審查**：逐條判定 `AC-XX`，問題編為 `F-XX`；需修正交回 Gemini，爭議交回使用者裁決。
+
+目前輪到誰、每條 AC 的狀態，由 `anan-spec` 的唯讀腳本從各段落推算，不另外維護狀態檔：
+
+```bash
+python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues
 ```
 
 ## 已整合之 Google 官方技術 Skills（`gemini/skills/`）
@@ -61,6 +76,8 @@ anan-newbrain/
 - `claude/*` → `~/.claude/`
 - `gemini/*` → `~/.gemini/`
 - `codex/*` → `~/.codex/`
+
+若家目錄已有同名入口檔（如既有的 `~/.claude/CLAUDE.md`），改為合併內容或在原檔引用，避免軟連結覆蓋原有設定。
 
 掛載完成後，在任何業務專案資料夾啟動對應工具，即自動套用各自的角色規範與技術模組。
 
