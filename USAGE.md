@@ -101,9 +101,23 @@ Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。還有
 |---|---|
 | 需修正 | 回 Gemini：「處理 `docs/issues/<檔名>.md` 最新一輪審查的 F-XX」 |
 | 待補證據 | 看缺什麼證據，通常回 Gemini 補測 |
-| 通過 | 結案 |
+| 通過 | 結案，見步驟 6 |
 
 Gemini 對某個 `F-XX` 有異議時，交付段的交棒會寫「待使用者裁決」。這時**不要送 Codex**，先回 Claude：「裁決 `docs/issues/<檔名>.md` 的 F-XX 爭議」。你決定維持或撤回後，Claude 會把交棒改成交給 Gemini 或 Codex。
+
+Codex 判需修正，但你認為發現本身不成立（例如前提不會發生）時，也是回 Claude：「撤回 `docs/issues/<檔名>.md` 的 F-XX，結案」。Claude 確認 Codex 審查後程式沒被動過，就會寫「結案（使用者裁決）」，不用再送 Codex。
+
+### 步驟 6：結案歸檔
+
+掃描顯示「結案」後，把工單**原檔名**移到 `docs/issues/done/`，跟程式改動一起 commit：
+
+```powershell
+git mv docs/issues/<檔名>.md docs/issues/done/
+```
+
+- 只搬資料夾，不改檔名。
+- 還沒結案的單不要搬；搬進 `done/` 的單不再追加內容，要調整就開新單，依賴欄引用 `done/` 裡的原檔。
+- 掃描預設不列 `done/` 裡的單；要查舊單，掃描時在後面帶 `docs\issues\done`。
 
 ---
 

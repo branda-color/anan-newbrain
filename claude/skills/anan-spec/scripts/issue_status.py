@@ -196,6 +196,8 @@ def current_holder(sections):
             break
 
     if author != "Codex 審查":
+        if author == "Claude 規格" and "結案" in value:
+            return "結案"
         if "待使用者" in value:
             return "使用者（待裁決）" if "裁決" in value else "使用者（待定案）"
         if "Codex" in value:
@@ -230,7 +232,7 @@ def ac_status(entry, blockers, holder):
     if source == "規格":
         return "規格待確認（待使用者定案）" if holder.startswith("使用者") else "待 Gemini 實作"
     if source == "裁決":
-        return "發現已撤回，待 Codex 確認"
+        return "發現已撤回，結案" if holder == "結案" else "發現已撤回，待 Codex 確認"
     if source == "交付":
         if holder == "使用者（待裁決）":
             return "Gemini 已交付，整單待使用者裁決"
