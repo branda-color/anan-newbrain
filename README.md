@@ -26,7 +26,8 @@ anan-newbrain/
 │   └── skills/                          # 待逐步新增自訂發想與計畫 Skills
 ├── gemini/                              # 主力實作端（對應 ~/.gemini/）
 │   ├── GEMINI.md
-│   └── skills/                          # 內建官方 GCP / Gemini Skills + 待新增自訂執行 Skills
+│   └── skills/                          # 主力實作交付 Skill + 6 大 Google 官方技術 Skills
+│       ├── anan-dev/                    # 垂直分層開發紀律、共用 issue MD 交付與複審閉環
 │       ├── cloud-run-basics/
 │       ├── google-cloud-storage-basics/
 │       ├── firebase-basics/
