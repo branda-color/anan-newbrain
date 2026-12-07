@@ -4,8 +4,11 @@ import re
 import sys
 from pathlib import Path
 
-SECTION_HEADING = re.compile(r"^###\s*(Claude 規格|Gemini 交付|Codex 審查)｜")
-SPEC_ITEM = re.compile(r"^\s*-\s*\*\*(AC-\d+|Q-\d+)\s*(修改為|新增|作廢|定案)?\*\*(（[^）]*）)?：(.*)")
+SECTION_HEADING = re.compile(r"^###\s*(Claude 規格|Gemini 交付|Codex 審查)\s*[｜|]")
+SPEC_ITEM = re.compile(
+    r"^\s*-\s*\*\*(AC-\d+|Q-\d+)\s*(修改為|新增|作廢|定案)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
+)
+META_FIELD = re.compile(r"^\s*-\s*\*{0,2}(交棒|整體結論)\*{0,2}\s*[：:]\*{0,2}\s*(.*)")
 AC_ID = re.compile(r"AC-\d+")
 FINDING_ID = re.compile(r"F-\d+")
 
@@ -38,8 +41,17 @@ def table_rows(lines):
     return rows
 
 
-# 「未通過」含有「通過」兩字，必須先比對
-VERDICTS = ("未通過", "證據不足", "通過")
+# 「未通過」含有「通過」兩字，負向與待定詞彙必須先比對；同時相容複審詞彙（已修正／仍存在／待驗證）
+VERDICT_MAP = (
+    ("未通過", "未通過"),
+    ("仍存在", "未通過"),
+    ("證據不足", "證據不足"),
+    ("待補證據", "證據不足"),
+    ("待驗證", "證據不足"),
+    ("已修正", "通過"),
+    ("通過", "通過"),
+)
+VERDICT_PRIORITY = {"通過": 0, "證據不足": 1, "未通過": 2}
 
 
 def collect_records(sections):
@@ -85,18 +97,39 @@ def collect_records(sections):
                 record(ac_id)["events"].append(("交付", "", []))
 
         else:
+            # 同一輪複審若同一條 AC 拆成多個 F-XX 列，以最嚴格判定為準（未通過 > 證據不足 > 通過）
+            round_verdicts = {}
+            round_open_findings = {}
             for cells in table_rows(lines):
                 if len(cells) < 2:
                     continue
-                verdict = next((name for name in VERDICTS if name in cells[1]), None)
+                verdict = next(
+                    (canonical for keyword, canonical in VERDICT_MAP if keyword in cells[1]),
+                    None,
+                )
                 if verdict is None:
                     continue
-                ac_ids = AC_ID.findall(cells[0])
-                findings = FINDING_ID.findall(" ".join(cells))
-                for finding in findings:
-                    finding_to_acs.setdefault(finding, set()).update(ac_ids)
-                for ac_id in ac_ids:
-                    record(ac_id)["events"].append(("審查", verdict, findings))
+                explicit_acs = AC_ID.findall(cells[0])
+                row_findings = FINDING_ID.findall(" ".join(cells))
+                if explicit_acs:
+                    for finding in row_findings:
+                        finding_to_acs.setdefault(finding, set()).update(explicit_acs)
+                ac_ids = set(explicit_acs)
+                for finding in FINDING_ID.findall(cells[0]):
+                    ac_ids.update(finding_to_acs.get(finding, set()))
+                for ac_id in sorted(ac_ids):
+                    prev = round_verdicts.get(ac_id)
+                    if prev is None or VERDICT_PRIORITY[verdict] > VERDICT_PRIORITY[prev]:
+                        round_verdicts[ac_id] = verdict
+                    if verdict != "通過":
+                        bucket = round_open_findings.setdefault(ac_id, [])
+                        for finding in row_findings:
+                            if finding not in bucket:
+                                bucket.append(finding)
+            for ac_id, verdict in round_verdicts.items():
+                record(ac_id)["events"].append(
+                    ("審查", verdict, round_open_findings.get(ac_id, []))
+                )
 
     return records, open_blockers
 
@@ -109,18 +142,26 @@ def current_holder(sections):
     if author == "Gemini 交付":
         return "Codex（待審查）"
 
-    field = "交棒：" if author == "Claude 規格" else "整體結論："
-    value = next((line.split(field, 1)[1] for line in lines if field in line), "")
+    target = "交棒" if author == "Claude 規格" else "整體結論"
+    value = ""
+    for line in lines:
+        matched = META_FIELD.match(line)
+        if matched and matched.group(1) == target:
+            value = matched.group(2)
+            break
+
     if author == "Claude 規格":
         if "待使用者" in value:
             return "使用者（待定案）"
         if "Gemini" in value:
             return "Gemini（待實作）"
         return "無法判讀（缺少交棒欄）"
-    if "需修正" in value:
+    if "需修正" in value or "未通過" in value:
         return "Gemini（待修正）"
     if "待補證據" in value:
         return "使用者（待補證據）"
+    if "待定案" in value or "待裁決" in value:
+        return "使用者（待裁決）"
     if "通過" in value:
         return "結案"
     return "無法判讀（缺少整體結論）"
