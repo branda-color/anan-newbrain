@@ -13,7 +13,7 @@
 
 | 環境端點 | 底層掛載位置 | 核心職責 | 掛載內容 |
 |---|---|---|---|
-| **Claude** | `~/.claude/` | 需求探索、產品發想、規格撰寫、定義驗收標準 | `claude/CLAUDE.md` ＋ `anan-spec` 開單與規格變更 Skill |
+| **Claude** | `~/.claude/skills/` | 需求探索、產品發想、規格撰寫、定義驗收標準 | `anan-spec` 開單與規格變更 Skill；`claude/CLAUDE.md` 不掛全域，走流程時才指定讀取 |
 | **G 家（Gemini）** | `~/.gemini/` | 依規格分段寫 Code、串接 GCP 服務、執行本地測試驗證 | `gemini/GEMINI.md` ＋ 實作驗證 Skills ＋ **6 大 Google 官方技術 Skills** |
 | **Codex** | `~/.codex/` | 獨立審查 Git Diff、對照規格挑出邏輯／邊界／資安問題 | `codex/AGENTS.md` ＋ 審查類 Skills |
 
@@ -77,7 +77,7 @@ python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issue
 
 將本專案 Clone 至本機後，可透過軟連結（Symlink）將三個目錄內的入口檔與 `skills/` 分別對應至系統家目錄：
 
-- `claude/*` → `~/.claude/`
+- `claude/skills/*` → `~/.claude/skills/`（`claude/CLAUDE.md` 不掛載，需要時由使用者指定讀取）
 - `gemini/*` → `~/.gemini/`
 - `codex/*` → `~/.codex/`
 

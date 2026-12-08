@@ -53,7 +53,7 @@ New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME
 
 入口檔不要用捷徑蓋掉，原本已有內容的話會被覆蓋：
 
-- `~/.claude/CLAUDE.md`：在檔案最後加一行 `@C:/Users/<你的帳號>/anan-newbrain/claude/CLAUDE.md`。
+- `~/.claude/CLAUDE.md`：**不要引用** `<ANAN>/claude/CLAUDE.md`。Claude 平常還會做其他工作，規格端的「不改業務程式碼」只在走 issue 流程時適用；需要 Claude 開單或裁決時，照第三節的開場白請它先讀。
 - `~/.gemini/GEMINI.md`：同樣加一行 `@` 引用 `<ANAN>/gemini/GEMINI.md`。
 - `~/.codex/AGENTS.md`：沒有這個檔就直接複製 `<ANAN>\codex\AGENTS.md` 過去；已經有的話，把內容貼到最後。複製的檔案不會跟著 `git pull` 更新，規則改了要重新複製。
 
@@ -63,7 +63,7 @@ New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME
 
 ## 二、每個業務專案做一次
 
-1. **issue 放在 `docs/issues/`**，檔名 `YYYY-MM-DD-功能短名.md`（英文小寫加連字號），跟程式碼一起進 Git。第一次開單時 Claude 會建立。
+1. **issue 放在 `docs/issues/process/`**，結案後移到 `docs/issues/done/`；檔名 `YYYY-MM-DD-功能短名.md`（英文小寫加連字號），跟程式碼一起進 Git。第一次開單時 Claude 會建立。
 2. **測試產生的檔案要被 `.gitignore` 排除**（覆蓋率報告、快取、暫存資料庫等）。沒排除的話，Gemini 測試前後的指紋永遠對不上。
 3. **流程腳本一律在主機上跑，不要放進容器**。專案自己的測試可以照原本習慣在容器裡跑；但 `work_version.py` 取樣必須三次都在同一個環境，主機與容器的 git 對換行的看法不同，指紋會對不上。
 
@@ -85,13 +85,13 @@ Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。還有
 
 ### 步驟 3：Gemini 實作
 
-> 先讀 `<ANAN>\gemini\GEMINI.md` 和 `<ANAN>\gemini\skills\anan-dev\SKILL.md`。用工單交付模式，依 `docs/issues/<檔名>.md` 實作。
+> 先讀 `<ANAN>\gemini\GEMINI.md` 和 `<ANAN>\gemini\skills\anan-dev\SKILL.md`。用工單交付模式，依 `docs/issues/process/<檔名>.md` 實作。
 
 完成後檢查交付段有沒有：交棒欄、測前與測後兩筆 `work_version.py` 輸出、逐條 AC 的交付表、實際跑過的測試命令與結果。
 
 ### 步驟 4：Codex 審查
 
-> 先讀 `<ANAN>\codex\AGENTS.md` 和 `<ANAN>\codex\skills\anan-review\SKILL.md`。審查 `docs/issues/<檔名>.md` 最新一輪的 Gemini 交付。
+> 先讀 `<ANAN>\codex\AGENTS.md` 和 `<ANAN>\codex\skills\anan-review\SKILL.md`。審查 `docs/issues/process/<檔名>.md` 最新一輪的 Gemini 交付。
 
 完成後檢查審查段有沒有：整體結論、三筆指紋比對結果、逐條判定表、問題的 `F-XX` 編號。
 
@@ -99,25 +99,25 @@ Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。還有
 
 | Codex 整體結論 | 你接著做 |
 |---|---|
-| 需修正 | 回 Gemini：「處理 `docs/issues/<檔名>.md` 最新一輪審查的 F-XX」 |
+| 需修正 | 回 Gemini：「處理 `docs/issues/process/<檔名>.md` 最新一輪審查的 F-XX」 |
 | 待補證據 | 看缺什麼證據，通常回 Gemini 補測 |
 | 通過 | 結案，見步驟 6 |
 
-Gemini 對某個 `F-XX` 有異議時，交付段的交棒會寫「待使用者裁決」。這時**不要送 Codex**，先回 Claude：「裁決 `docs/issues/<檔名>.md` 的 F-XX 爭議」。你決定維持或撤回後，Claude 會把交棒改成交給 Gemini 或 Codex。
+Gemini 對某個 `F-XX` 有異議時，交付段的交棒會寫「待使用者裁決」。這時**不要送 Codex**，先回 Claude：「裁決 `docs/issues/process/<檔名>.md` 的 F-XX 爭議」。你決定維持或撤回後，Claude 會把交棒改成交給 Gemini 或 Codex。
 
-Codex 判需修正，但你認為發現本身不成立（例如前提不會發生）時，也是回 Claude：「撤回 `docs/issues/<檔名>.md` 的 F-XX，結案」。Claude 確認 Codex 審查後程式沒被動過，就會寫「結案（使用者裁決）」，不用再送 Codex。
+Codex 判需修正，但你認為發現本身不成立（例如前提不會發生）時，也是回 Claude：「撤回 `docs/issues/process/<檔名>.md` 的 F-XX，結案」。Claude 確認 Codex 審查後程式沒被動過，就會寫「結案（使用者裁決）」，不用再送 Codex。
 
 ### 步驟 6：結案歸檔
 
 掃描顯示「結案」後，把工單**原檔名**移到 `docs/issues/done/`，跟程式改動一起 commit：
 
 ```powershell
-git mv docs/issues/<檔名>.md docs/issues/done/
+git mv docs/issues/process/<檔名>.md docs/issues/done/
 ```
 
 - 只搬資料夾，不改檔名。
 - 還沒結案的單不要搬；搬進 `done/` 的單不再追加內容，要調整就開新單，依賴欄引用 `done/` 裡的原檔。
-- 掃描預設不列 `done/` 裡的單；要查舊單，掃描時在後面帶 `docs\issues\done`。
+- 掃描預設不列 `done/` 裡的單；要查舊單，掃描時加上 `--all`。
 
 ---
 

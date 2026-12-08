@@ -256,8 +256,12 @@ def shorten(text, limit=20):
 
 
 def extract_plain_and_flow(text):
-    """從第一版規格取出『白話懶人包』（無則退回『目標』）與流程步驟。"""
+    """取出第一份『白話懶人包』（無則退回『目標』）與流程步驟，以及最後一份『本版白話變更』。
+
+    同名小標題每出現一次就另開一段，避免各版規格的內容被接在一起。
+    """
     title = ""
+    # {小標題: [每次出現時的內容行]}
     blocks = {}
     current = None
     fence = ""
@@ -268,27 +272,31 @@ def extract_plain_and_flow(text):
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence:
             if current is not None:
-                blocks[current].append(line)
+                blocks[current][-1].append(line)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
             continue
         if marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker[1]
             if current is not None:
-                blocks[current].append(line)
-            continue
-        sub = SUBHEADING.match(line)
-        if sub:
-            current = sub.group(1).strip()
-            blocks.setdefault(current, [])
+                blocks[current][-1].append(line)
             continue
         if SECTION_HEADING.match(line):
             current = None
             continue
+        sub = SUBHEADING.match(line)
+        if sub:
+            current = sub.group(1).strip()
+            blocks.setdefault(current, []).append([])
+            continue
         if current is not None:
-            blocks[current].append(line)
+            blocks[current][-1].append(line)
 
-    plain_lines = blocks.get("白話懶人包") or blocks.get("目標") or []
+    plain_lines = (blocks.get("白話懶人包") or blocks.get("目標") or [[]])[0]
+    change_lines = (blocks.get("本版白話變更") or [[]])[-1]
+    latest_change = " ".join(
+        re.sub(r"^-\s*", "", line.strip()) for line in change_lines if line.strip()
+    )
     flow = []
     plain_parts = []
     in_mermaid = False
@@ -312,7 +320,7 @@ def extract_plain_and_flow(text):
         if cleaned:
             plain_parts.append(cleaned)
 
-    return title, " ".join(plain_parts) or "（尚未填寫白話懶人包）", flow
+    return title, " ".join(plain_parts) or "（尚未填寫白話懶人包）", flow, latest_change
 
 
 def holder_column(holder):
@@ -351,7 +359,7 @@ def parse_issue(path, folder_kind):
     sections = split_sections(text)
     records, open_blockers = collect_records(sections)
     holder = current_holder(sections)
-    title, plain, flow = extract_plain_and_flow(text)
+    title, plain, flow, latest_change = extract_plain_and_flow(text)
 
     acs = []
     for ac_id in sorted(records, key=lambda ac: int(ac[3:])):
@@ -385,6 +393,7 @@ def parse_issue(path, folder_kind):
         "column": holder_column(holder),
         "plain": plain,
         "flow": flow,
+        "latestChange": latest_change,
         "acs": acs,
         "blockers": blockers_list,
         "latest": latest_summary,
@@ -571,6 +580,7 @@ BOARD_HTML = """<!DOCTYPE html>
           <div style="display:grid;gap:12px">
             <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div style="line-height:1.6">${esc(cur.plain)}</div></div>
             <div class="box"><div class="box-label">流程圖</div><div class="flow">${flowHtml}</div></div>
+            ${cur.latestChange ? `<div class="box"><div class="box-label" style="color:var(--accent)">最新白話變更</div><div style="line-height:1.6">${esc(cur.latestChange)}</div></div>` : ""}
             ${blockersHtml}
           </div>
           <div style="display:grid;gap:12px">
