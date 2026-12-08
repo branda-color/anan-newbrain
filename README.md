@@ -46,16 +46,18 @@ anan-newbrain/
 
 實際操作步驟與各家開場白見 [使用說明](USAGE.md)。
 
-三方以業務專案內 `docs/issues/<YYYY-MM-DD>-<功能短名>.md` 為唯一交接紀錄，各自只在檔尾追加自己的段落：
+三方以業務專案內 `docs/issues/` 為唯一交接紀錄（進行中放在 `process/`，審查通過結案後移入 `done/`），各自只在檔尾追加自己的段落：
 
-1. **Claude 規格**：與使用者對焦後開單，驗收條件編為 `AC-XX`、待決問題編為 `Q-XX`；仍有阻擋問題時交棒為「待使用者定案」。
+1. **Claude 規格**：與使用者對焦後在 `docs/issues/process/` 開單，開頭附白話懶人包與流程圖，驗收條件編為 `AC-XX`、待決問題編為 `Q-XX`；仍有阻擋問題時交棒為「待使用者定案」。
 2. **Gemini 交付**：使用者定案、交棒改為「交 Gemini 實作」後領單，測試前後各以 `work_version.py --exclude docs/issues` 取樣一次，兩次一致才記為受測版本，再追加交付紀錄；對審查發現有異議時交棒寫「待使用者裁決」。
-3. **Codex 審查**：先以同一指令取樣，與 Gemini 的測前、測後樣本三方比對，再逐條判定 `AC-XX`，問題編為 `F-XX`；需修正交回 Gemini，爭議交回使用者裁決。
+3. **Codex 審查**：先以同一指令取樣，與 Gemini 的測前、測後樣本三方比對，再逐條判定 `AC-XX`，問題編為 `F-XX`；需修正交回 Gemini，爭議交回使用者裁決；結案並完成合併後再移進 `done/`。
 
-目前輪到誰、每條 AC 的狀態，由 `anan-spec` 的唯讀腳本從各段落推算，不另外維護狀態檔：
+目前輪到誰、每條 AC 的狀態，由 `anan-spec` 的唯讀腳本從各段落推算，不另外維護狀態檔，也不會在業務專案內產生任何 HTML：
 
 ```bash
-python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues
+python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues            # 預設掃描 process/
+python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues --all      # 一併列出 done/
+python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues --serve    # 開啟本機零 Token 視覺化看板
 ```
 
 ## 已整合之 Google 官方技術 Skills（`gemini/skills/`）

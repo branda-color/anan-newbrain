@@ -1,14 +1,20 @@
-"""列出 docs/issues/ 內每張共用 issue 的逐條驗收狀態，只讀不寫。"""
+"""列出 docs/issues/process 與 done 內每張共用 issue 的逐條驗收狀態，或啟動本機零 Token 看板。"""
 
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
+import webbrowser
 
 SECTION_HEADING = re.compile(r"^###\s*(Claude 規格|Gemini 交付|Codex 審查)\s*[｜|]")
 SPEC_ITEM = re.compile(
     r"^\s*-\s*\*\*(AC-\d+|Q-\d+|F-\d+)\s*(修改為|新增|作廢|定案|裁決)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
 )
 META_FIELD = re.compile(r"^\s*-\s*\*{0,2}(交棒|整體結論)\*{0,2}\s*[：:]\*{0,2}\s*(.*)")
+SUBHEADING = re.compile(r"^#{2,4}\s+(.+)")
+MERMAID_EDGE = re.compile(r'\[(?:"([^"]+)"|([^\]"]+))\]')
 AC_ID = re.compile(r"AC-\d+")
 FINDING_ID = re.compile(r"F-\d+")
 
@@ -249,40 +255,429 @@ def shorten(text, limit=20):
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def report_issue(path):
-    """回傳 (輸出行, 是否需要使用者處理)。"""
-    sections = split_sections(path.read_text(encoding="utf-8-sig"))
+def extract_plain_and_flow(text):
+    """從第一版規格取出『白話懶人包』（無則退回『目標』）與流程步驟。"""
+    title = ""
+    blocks = {}
+    current = None
+    fence = ""
+    for line in text.splitlines():
+        if not title and line.startswith("# "):
+            title = line[2:].strip()
+            continue
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if current is not None:
+                blocks[current].append(line)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            if current is not None:
+                blocks[current].append(line)
+            continue
+        sub = SUBHEADING.match(line)
+        if sub:
+            current = sub.group(1).strip()
+            blocks.setdefault(current, [])
+            continue
+        if SECTION_HEADING.match(line):
+            current = None
+            continue
+        if current is not None:
+            blocks[current].append(line)
+
+    plain_lines = blocks.get("白話懶人包") or blocks.get("目標") or []
+    flow = []
+    plain_parts = []
+    in_mermaid = False
+    for line in plain_lines:
+        stripped = line.strip()
+        if stripped.startswith("```mermaid"):
+            in_mermaid = True
+            continue
+        if stripped.startswith("```"):
+            in_mermaid = False
+            continue
+        if in_mermaid:
+            for quoted, bare in MERMAID_EDGE.findall(stripped):
+                label = (quoted or bare).strip()
+                if label and label not in flow:
+                    flow.append(label)
+            continue
+        if stripped.startswith("- 流程圖"):
+            continue
+        cleaned = re.sub(r"^-\s*改完有什麼差別[：:]\s*", "", stripped)
+        if cleaned:
+            plain_parts.append(cleaned)
+
+    return title, " ".join(plain_parts) or "（尚未填寫白話懶人包）", flow
+
+
+def holder_column(holder):
+    if holder == "結案":
+        return "done"
+    if "使用者" in holder or holder.startswith("無法判讀"):
+        return "user"
+    if "Gemini" in holder:
+        return "gemini"
+    if "Codex" in holder:
+        return "codex"
+    return "user"
+
+
+def status_key_for_ac(entry, blockers, holder):
+    source, action, _ = entry["events"][-1]
+    if source == "規格" and action == "作廢":
+        return "void"
+    if blockers:
+        return "blocked"
+    if source == "規格":
+        return "blocked" if holder.startswith("使用者") else "pending"
+    if source == "裁決":
+        return "pass" if holder == "結案" else "review"
+    if source == "交付":
+        return "blocked" if holder == "使用者（待裁決）" else "review"
+    if action == "通過":
+        return "pass"
+    if action == "證據不足":
+        return "blocked"
+    return "fail"
+
+
+def parse_issue(path, folder_kind):
+    text = path.read_text(encoding="utf-8-sig")
+    sections = split_sections(text)
     records, open_blockers = collect_records(sections)
     holder = current_holder(sections)
+    title, plain, flow = extract_plain_and_flow(text)
 
-    lines = [f"{path.name}｜目前輪到：{holder}"]
+    acs = []
     for ac_id in sorted(records, key=lambda ac: int(ac[3:])):
         entry = records[ac_id]
         blockers = sorted(q_id for q_id, ac_ids in open_blockers.items() if ac_id in ac_ids)
-        lines.append(f"  {ac_id} {shorten(entry['text'])} → {ac_status(entry, blockers, holder)}")
-    for q_id, ac_ids in sorted(open_blockers.items()):
-        if not ac_ids:
-            lines.append(f"  注意：{q_id} 標了阻擋但沒寫影響哪些 AC")
-    return lines, "使用者" in holder or bool(open_blockers)
+        acs.append(
+            {
+                "id": ac_id,
+                "text": entry["text"],
+                "statusText": ac_status(entry, blockers, holder),
+                "statusKey": status_key_for_ac(entry, blockers, holder),
+            }
+        )
+
+    latest_summary = "（尚無段落）"
+    if sections:
+        last_author, last_lines = sections[-1]
+        meta = [line.strip() for line in last_lines if line.strip().startswith("- ")][:3]
+        latest_summary = f"{last_author}｜" + (" / ".join(meta) if meta else "已更新段落")
+
+    blockers_list = [
+        {"id": q_id, "affected": sorted(ac_ids)}
+        for q_id, ac_ids in sorted(open_blockers.items())
+    ]
+
+    return {
+        "filename": path.name,
+        "folder": folder_kind,
+        "title": title or path.stem,
+        "holder": holder,
+        "column": holder_column(holder),
+        "plain": plain,
+        "flow": flow,
+        "acs": acs,
+        "blockers": blockers_list,
+        "latest": latest_summary,
+        "waitingForUser": "使用者" in holder or bool(open_blockers),
+        "misplacedInDone": folder_kind == "done" and holder != "結案",
+    }
+
+
+def resolve_issue_files(base_dir):
+    """支援 docs/issues/{process,done}/ 分層目錄，並向下相容扁平目錄。"""
+    process_dir = base_dir / "process"
+    done_dir = base_dir / "done"
+    if process_dir.is_dir() or done_dir.is_dir():
+        process_files = sorted(process_dir.glob("*.md")) if process_dir.is_dir() else []
+        done_files = sorted(done_dir.glob("*.md")) if done_dir.is_dir() else []
+        return process_files, done_files, True
+    return sorted(base_dir.glob("*.md")), [], False
+
+
+def report_issue(path, folder_kind="flat"):
+    """回傳 (輸出行, 是否需要使用者處理, 是否誤放進 done)。"""
+    issue = parse_issue(path, folder_kind)
+    tag = f"[{folder_kind}] " if folder_kind in ("process", "done") else ""
+    lines = [f"{tag}{issue['filename']}｜目前輪到：{issue['holder']}"]
+    for ac in issue["acs"]:
+        lines.append(f"  {ac['id']} {shorten(ac['text'])} → {ac['statusText']}")
+    for blocker in issue["blockers"]:
+        if not blocker["affected"]:
+            lines.append(f"  注意：{blocker['id']} 標了阻擋但沒寫影響哪些 AC")
+    if issue["misplacedInDone"]:
+        lines.append("  注意：此單放在 done/ 但狀態尚未結案，請移回 process/")
+    return lines, issue["waitingForUser"], issue["misplacedInDone"]
+
+
+def load_board_payload(base_dir):
+    process_files, done_files, is_split = resolve_issue_files(base_dir)
+    issues = [parse_issue(p, "process" if is_split else "flat") for p in process_files]
+    issues.extend(parse_issue(p, "done") for p in done_files)
+    return {"baseDir": str(base_dir), "issues": issues}
+
+
+BOARD_HTML = """<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>anan-newbrain Issue 看板</title>
+  <style>
+    :root {
+      --bg: #0f1117; --card: #181b23; --card-alt: #12151c; --border: #2a2f3d;
+      --fg: #e6e9ef; --muted: #9aa3b2; --primary: #60a5fa; --warning: #fbbf24;
+      --success: #34d399; --error: #f87171; --accent: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); font-size: 14px; }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+    .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+    .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill { font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--muted); }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .actions { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+    button.btn { background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+    button.btn:hover { border-color: var(--primary); }
+    .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 960px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .board { grid-template-columns: 1fr; } }
+    .col { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .col-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .card { text-align: left; width: 100%; background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer; color: inherit; display: grid; gap: 6px; }
+    .card.active { border-color: var(--primary); }
+    .card:hover { border-color: var(--muted); }
+    .card-title { font-size: 13px; font-weight: 600; line-height: 1.4; }
+    .card-plain { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .bar { height: 5px; background: var(--card); border-radius: 999px; overflow: hidden; }
+    .bar > div { height: 100%; background: var(--success); }
+    .detail { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: grid; gap: 14px; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 820px) { .detail-grid { grid-template-columns: 1fr; } }
+    .box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+    .box-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+    .flow-step { padding: 4px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); }
+    ul.acs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 12px; }
+    ul.acs li { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    ul.acs li:last-child { border-bottom: 0; padding-bottom: 0; }
+    .warn { border-color: var(--warning); }
+    .c-user { color: var(--warning); } .c-gemini { color: var(--primary); } .c-codex { color: var(--accent); } .c-done { color: var(--success); } .c-fail { color: var(--error); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <div class="title">anan-newbrain 三方協作看板 <span class="pill">0 Token · 即時讀檔</span></div>
+        <div class="sub" id="dir-info">載入中…</div>
+      </div>
+      <div class="actions">
+        <span class="pill" id="stats">0 張單</span>
+        <button class="btn" onclick="refreshData()">立即重整</button>
+      </div>
+    </div>
+    <div class="board" id="board"></div>
+    <div class="detail" id="detail">目前沒有 issue。</div>
+  </div>
+  <script>
+    const COLS = [
+      { key: "user", label: "等妳拍板", color: "var(--warning)", cls: "c-user" },
+      { key: "gemini", label: "Gemini 施工／修正", color: "var(--primary)", cls: "c-gemini" },
+      { key: "codex", label: "Codex 審查中", color: "var(--accent)", cls: "c-codex" },
+      { key: "done", label: "已結案", color: "var(--success)", cls: "c-done" }
+    ];
+    let issues = [];
+    let selected = null;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function statusCls(k) {
+      if (k === "pass") return "c-done";
+      if (k === "fail") return "c-fail";
+      if (k === "blocked") return "c-user";
+      if (k === "review") return "c-codex";
+      return "";
+    }
+
+    function render() {
+      const board = document.getElementById("board");
+      board.innerHTML = "";
+      COLS.forEach(col => {
+        const list = issues.filter(i => i.column === col.key);
+        const colEl = document.createElement("div");
+        colEl.className = "col";
+        colEl.innerHTML = `<div class="col-head ${col.cls}"><span><span class="dot" style="background:${col.color}"></span>${col.label}</span><span>${list.length}</span></div>`;
+        list.forEach(item => {
+          const valid = item.acs.filter(a => a.statusKey !== "void");
+          const pass = valid.filter(a => a.statusKey === "pass").length;
+          const pct = valid.length ? Math.round((pass / valid.length) * 100) : 0;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "card" + (selected === item.filename ? " active" : "");
+          btn.innerHTML = `
+            <div class="card-title">${esc(item.title)}</div>
+            <div class="card-plain">${esc(item.plain)}</div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">
+              <span>${esc(item.folder)} · ${esc(item.holder)}</span>
+              <span>${pass}/${valid.length} AC</span>
+            </div>
+            <div class="bar"><div style="width:${pct}%"></div></div>
+          `;
+          btn.onclick = () => { selected = item.filename; render(); };
+          colEl.appendChild(btn);
+        });
+        board.appendChild(colEl);
+      });
+
+      const cur = issues.find(i => i.filename === selected) || issues[0];
+      const detail = document.getElementById("detail");
+      if (!cur) { detail.innerHTML = "目前沒有 issue。"; return; }
+      selected = cur.filename;
+
+      const flowHtml = cur.flow.length
+        ? cur.flow.map((s, idx) => `<span class="flow-step">${esc(s)}</span>${idx < cur.flow.length - 1 ? '<span style="color:var(--muted)">→</span>' : ""}`).join("")
+        : '<span style="color:var(--muted)">（未附 Mermaid 流程圖）</span>';
+
+      const blockersHtml = cur.blockers.length
+        ? `<div class="box warn"><div class="box-label c-user">待定案阻擋問題</div>${cur.blockers.map(b => `<div style="font-size:12px"><strong>${esc(b.id)}</strong>（影響 ${esc(b.affected.join("、") || "未指定")}）</div>`).join("")}</div>`
+        : "";
+
+      const acsHtml = cur.acs.length
+        ? cur.acs.map(a => `<li><span><strong>${esc(a.id)}</strong>：${esc(a.text)}</span><span class="${statusCls(a.statusKey)}" style="flex-shrink:0;font-weight:600">${esc(a.statusText)}</span></li>`).join("")
+        : '<li style="color:var(--muted)">尚未定義 AC</li>';
+
+      detail.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:10px">
+          <div>
+            <div style="font-size:12px;color:var(--muted)">${esc(cur.folder)} / ${esc(cur.filename)} ｜ ${esc(cur.holder)}</div>
+            <div style="font-size:16px;font-weight:700;margin-top:4px">${esc(cur.title)}</div>
+          </div>
+          ${cur.misplacedInDone ? '<span class="pill c-fail">警告：放在 done/ 但尚未結案</span>' : ""}
+        </div>
+        <div class="detail-grid">
+          <div style="display:grid;gap:12px">
+            <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div style="line-height:1.6">${esc(cur.plain)}</div></div>
+            <div class="box"><div class="box-label">流程圖</div><div class="flow">${flowHtml}</div></div>
+            ${blockersHtml}
+          </div>
+          <div style="display:grid;gap:12px">
+            <div class="box"><div class="box-label">驗收條件（AC）</div><ul class="acs">${acsHtml}</ul></div>
+            <div class="box"><div class="box-label">最新交接段落</div><div style="font-size:12px;color:var(--muted);line-height:1.5">${esc(cur.latest)}</div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function refreshData() {
+      const res = await fetch("/api/issues");
+      const data = await res.json();
+      issues = data.issues || [];
+      document.getElementById("dir-info").textContent = "讀取目錄：" + data.baseDir + "（專案內不產生任何 HTML 檔）";
+      const waiting = issues.filter(i => i.waitingForUser).length;
+      document.getElementById("stats").textContent = `共 ${issues.length} 張｜待妳處理 ${waiting} 張`;
+      render();
+    }
+
+    refreshData();
+    setInterval(refreshData, 5000);
+  </script>
+</body>
+</html>
+"""
+
+
+def serve_board(base_dir, port, open_browser):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/issues":
+                body = json.dumps(load_board_payload(base_dir), ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/" or self.path.startswith("/?"):
+                body = BOARD_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_error(404)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    url = f"http://127.0.0.1:{port}"
+    print(f"anan-newbrain 本機看板已啟動：{url}（讀取 {base_dir}，按 Ctrl+C 結束）")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n看板已關閉")
+    finally:
+        server.server_close()
 
 
 def main():
-    issues_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs/issues")
-    if not issues_dir.is_dir():
-        sys.exit(f"找不到 issue 目錄：{issues_dir}")
+    parser = argparse.ArgumentParser(description="掃描共用 issue MD 進度或開啟本機看板")
+    parser.add_argument("dir", nargs="?", default="docs/issues", help="issue 根目錄（預設 docs/issues）")
+    parser.add_argument("--all", action="store_true", help="終端機模式一併列出 done/ 內的已結案 issue")
+    parser.add_argument("--serve", action="store_true", help="開啟本機零 Token 視覺化看板")
+    parser.add_argument("--port", type=int, default=8765, help="看板連接埠（預設 8765）")
+    parser.add_argument("--no-browser", action="store_true", help="啟動看板時不自動開啟瀏覽器")
+    args = parser.parse_args()
+
     # Windows 導向檔案或管線時預設不是 UTF-8，固定輸出編碼避免中文亂碼
     sys.stdout.reconfigure(encoding="utf-8")
 
-    paths = sorted(issues_dir.glob("*.md"))
-    if not paths:
+    issues_dir = Path(args.dir)
+    if not issues_dir.is_dir():
+        sys.exit(f"找不到 issue 目錄：{issues_dir}")
+
+    if args.serve:
+        serve_board(issues_dir, args.port, not args.no_browser)
+        return
+
+    process_files, done_files, is_split = resolve_issue_files(issues_dir)
+    if not process_files and not done_files:
         print(f"{issues_dir} 內沒有 issue")
         return
+
     needs_user = []
-    for path in paths:
-        lines, user_turn = report_issue(path)
+    misplaced_done = []
+
+    for path in process_files:
+        lines, user_turn, _ = report_issue(path, "process" if is_split else "flat")
         print("\n".join(lines) + "\n")
         if user_turn:
             needs_user.append(path.name)
+
+    for path in done_files:
+        lines, _, misplaced = report_issue(path, "done")
+        if misplaced:
+            misplaced_done.append(path.name)
+        if args.all or misplaced:
+            print("\n".join(lines) + "\n")
+
+    if misplaced_done:
+        print("注意：done/ 內有尚未結案的 issue：" + "、".join(misplaced_done))
     print("需要你處理：" + "、".join(needs_user) if needs_user else "目前沒有需要你處理的 issue")
 
 
