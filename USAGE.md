@@ -77,23 +77,29 @@ New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME
 
 > 先讀 `<ANAN>\claude\CLAUDE.md` 和 `<ANAN>\claude\skills\anan-spec\SKILL.md`。我要開一張單：<需求描述>
 
-Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。還有阻擋問題時，交棒是「待使用者定案」。
+Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。交棒一律先是「待使用者定案」；討論期間 Claude 直接重寫規格，不另加版本段。
 
 ### 步驟 2：你拍板
 
-跟 Claude 討論阻擋的 `Q-XX`，你決定後 Claude 追加新版規格，交棒改成「交 Gemini 實作」。
+跟 Claude 討論阻擋的 `Q-XX`，你決定後 Claude 直接改寫規格。整份看完、沒有問題時，跟 Claude 說「可以交棒」，Claude 會：
+
+1. 把交棒改成「交 Gemini 實作」。
+2. 開這張單的分支（如 `branda_<功能短名>`），只提交這份 md（`spec: <功能短名>`）。
+3. 回報分支名稱與給 Gemini 的開場白。
+
+工作區有其他未提交的改動時，Claude 會先停下來問你。
 
 ### 步驟 3：Gemini 實作
 
 > 先讀 `<ANAN>\gemini\GEMINI.md` 和 `<ANAN>\gemini\skills\anan-dev\SKILL.md`。用工單交付模式，依 `docs/issues/process/<檔名>.md` 實作。
 
-完成後檢查交付段有沒有：交棒欄、測前與測後兩筆 `work_version.py` 輸出、逐條 AC 的交付表、實際跑過的測試命令與結果。
+完成後檢查交付段有沒有：交棒欄、測前與測後兩筆 `work_version.py` 輸出、逐條 AC 的交付表、實際跑過的測試命令與結果。Gemini 會在同一分支提交程式與交付段（`feat: …`）。
 
 ### 步驟 4：Codex 審查
 
 > 先讀 `<ANAN>\codex\AGENTS.md` 和 `<ANAN>\codex\skills\anan-review\SKILL.md`。審查 `docs/issues/process/<檔名>.md` 最新一輪的 Gemini 交付。
 
-完成後檢查審查段有沒有：整體結論、三筆指紋比對結果、逐條判定表、問題的 `F-XX` 編號。
+完成後檢查審查段有沒有：整體結論、三筆指紋比對結果、逐條判定表、問題的 `F-XX` 編號。Codex 只提交審查段（`review: …`）。
 
 ### 步驟 5：看結論決定下一步
 
@@ -109,7 +115,7 @@ Codex 判需修正，但你認為發現本身不成立（例如前提不會發�
 
 ### 步驟 6：結案歸檔
 
-掃描顯示「結案」後，把工單**原檔名**移到 `docs/issues/done/`，跟程式改動一起 commit：
+掃描顯示「結案」後，請 Claude 在該單分支把工單**原檔名**移到 `docs/issues/done/` 並提交（`close: …`），之後由你 push 並發 PR 合併：
 
 ```powershell
 git mv docs/issues/process/<檔名>.md docs/issues/done/
@@ -118,6 +124,18 @@ git mv docs/issues/process/<檔名>.md docs/issues/done/
 - 只搬資料夾，不改檔名。
 - 還沒結案的單不要搬；搬進 `done/` 的單不再追加內容，要調整就開新單，依賴欄引用 `done/` 裡的原檔。
 - 掃描預設不列 `done/` 裡的單；要查舊單，掃描時加上 `--all`。
+- 看板只顯示目前所在分支裡的單；要看某張單，先切到它的分支。
+
+### Git 分工
+
+| 誰 | 做什麼 |
+|---|---|
+| Claude | 交棒時開分支、提交規格；規格變更與結案時提交 md |
+| Gemini | 提交程式、測試與交付段 |
+| Codex | 提交審查段 |
+| 你 | push、合併、發 PR，以及任何改寫或刪除歷史的操作 |
+
+三方都只指定檔案提交，不用 `git add -A`。
 
 ---
 
@@ -141,3 +159,4 @@ python "<ANAN>\claude\skills\anan-spec\scripts\issue_status.py"
 | Gemini 測前測後指紋不一致 | 測試產生了沒被忽略的檔案，或測試期間程式被改動。前者補 `.gitignore`，後者重測 |
 | Codex 說指紋跟交付不符 | Gemini 交付後有人動過程式。讓 Codex 對目前版本補測，或退回 Gemini 重交 |
 | `python` 指令沒反應 | 見第一節第 1 點 |
+| 在 WSL 看到大量檔案被改 | WSL 的 Git 沒讀 Windows 的 `core.autocrlf=true`，只差換行符號。在該專案執行 `git config core.autocrlf true` |
