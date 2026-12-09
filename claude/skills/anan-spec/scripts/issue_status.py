@@ -111,7 +111,7 @@ def collect_records(sections):
     回傳 (records, open_blockers, findings, pending_triage)：
     records 為 {AC 編號: {"text": 最新條文, "events": [(來源, 動作, 發現編號)]}}，依段落順序累積；
     open_blockers 為 {Q 編號: parse_question 的結果}，已定案的問題會被移除；
-    findings 為尚未關閉的發現 [{id, verdict, acs, evidence}]，evidence 取 Codex 最近一次提到它的表格列；
+    findings 為尚未關閉的問題追蹤 [{id, verdict, status, acs, evidence}]，evidence 取 Codex 最近一次提到它的表格列；
     pending_triage 為 {F 編號: parse_question 的結果}，Claude 已寫分流、尚待使用者裁決的發現。
     """
     records = {}
@@ -124,6 +124,8 @@ def collect_records(sections):
     open_findings = {}
     # Gemini 已交付修正或反證、尚待 Codex 複審的發現
     delivered_findings = set()
+    # 裁決維持後進入處理中；交付後等複審，不因此關閉問題。
+    assigned_findings = set()
 
     def record(ac_id):
         return records.setdefault(ac_id, {"text": "（規格段未定義）", "events": []})
@@ -142,6 +144,7 @@ def collect_records(sections):
                     continue
                 item_id, action, note, body = item.groups()
                 if item_id.startswith("F-") and action == "分流":
+                    assigned_findings.discard(item_id)
                     # 分流段把 Codex 退件整理成選擇題等使用者裁決；舊格式審查沒把 F 放進表格時，由分流補上對應 AC
                     affected = set(AC_ID.findall(note or ""))
                     if affected:
@@ -160,6 +163,7 @@ def collect_records(sections):
                     if affected:
                         finding_to_acs.setdefault(item_id, set()).update(affected)
                     if action == "裁決" and body.lstrip().startswith("維持"):
+                        assigned_findings.add(item_id)
                         open_findings.setdefault(item_id, "未通過")
                     # 撤回關閉發現；維持則發現仍未解，Gemini 須照原發現修正。
                     # 裁決後重算受影響的 AC：還有未交付修正的發現就退回 Gemini，只剩已交付待審的發現則等 Codex
@@ -233,6 +237,7 @@ def collect_records(sections):
                 for ac_id in ac_ids:
                     round_verdicts[ac_id] = worst(round_verdicts.get(ac_id, "通過"), verdict)
                 for finding in row_findings:
+                    assigned_findings.discard(finding)
                     delivered_findings.discard(finding)
                     finding_evidence[finding] = " ｜ ".join(cells[1:])
                     if verdict == "通過":
@@ -246,6 +251,7 @@ def collect_records(sections):
                 if not heading or heading.group(1) in round_findings:
                     continue
                 finding = heading.group(1)
+                assigned_findings.discard(finding)
                 open_findings[finding] = "未通過"
                 delivered_findings.discard(finding)
                 finding_evidence[finding] = heading.group(2).strip()
@@ -255,6 +261,7 @@ def collect_records(sections):
             for ac_id, verdict in round_verdicts.items():
                 still_open = remaining(ac_id)
                 for finding in still_open:
+                    assigned_findings.discard(finding)
                     verdict = worst(verdict, open_findings[finding])
                 record(ac_id)["events"].append(("審查", verdict, still_open))
                 # Codex 已審過這條 AC，仍未解的發現回到待 Gemini 修正
@@ -264,6 +271,7 @@ def collect_records(sections):
         {
             "id": finding,
             "verdict": verdict,
+            "status": "待 Codex 複審" if finding in delivered_findings else "處理中" if finding in assigned_findings else "待裁決",
             "acs": sorted(finding_to_acs.get(finding, ()), key=lambda ac: int(ac[3:])),
             "evidence": finding_evidence.get(finding, ""),
         }
@@ -441,6 +449,39 @@ def parse_issue(path, folder_kind):
     holder = current_holder(sections)
     title, plain, flow, latest_change = extract_plain_and_flow(text)
 
+    # 下一棒沿用既有流程判讀；只讀最新段落，避免複製到上一輪指令。
+    recipient = ""
+    action = ""
+    if holder.startswith("Gemini"):
+        recipient, action = "Gemini", "依最新定案規格，以工單交付模式實作"
+    elif holder.startswith("Codex"):
+        recipient, action = "Codex", "審查最新一輪 Gemini 交付"
+    elif holder.startswith("Claude"):
+        recipient, action = "Claude", "查證最新審查發現並整理退件分流，交使用者拍板"
+    elif holder.startswith("使用者"):
+        recipient, action = "Claude", "整理目前待決問題或爭議，與我討論定案，尚未授權實作"
+    elif holder == "結案" and folder_kind != "done":
+        recipient, action = "Claude", "依結案流程將工單歸檔至 docs/issues/done 並提交"
+
+    opener = ""
+    if sections and recipient:
+        for line in sections[-1][1]:
+            match = re.match(r"^\s*-\s*下一棒開場白\s*[：:]\s*(.+)$", line)
+            if match:
+                opener = match[1].strip()
+    opener_source = "本輪交棒段落"
+    if not opener or opener == "無":
+        opener = ""
+        opener_source = "依目前流程產生（本輪未附開場白）"
+        if recipient:
+            root = Path(__file__).resolve().parents[4]
+            entry, skill = {
+                "Claude": ("claude/CLAUDE.md", "claude/skills/anan-spec/SKILL.md"),
+                "Gemini": ("gemini/GEMINI.md", "gemini/skills/anan-dev/SKILL.md"),
+                "Codex": ("codex/AGENTS.md", "codex/skills/anan-review/SKILL.md"),
+            }[recipient]
+            opener = f'先讀「{root / entry}」與「{root / skill}」，再讀工單「{path.resolve()}」，{action}。'
+
     acs = []
     for ac_id in sorted(records, key=lambda ac: int(ac[3:])):
         entry = records[ac_id]
@@ -470,6 +511,9 @@ def parse_issue(path, folder_kind):
         "folder": folder_kind,
         "title": title or path.stem,
         "holder": holder,
+        "nextRecipient": recipient,
+        "nextOpener": opener,
+        "openerSource": opener_source,
         "column": holder_column(holder),
         "plain": plain,
         "flow": flow,
@@ -510,7 +554,7 @@ def report_issue(path, folder_kind="flat"):
             lines.append(f"  注意：{blocker['id']} 沒寫「建議：」")
     for finding in issue["findings"]:
         acs = "、".join(finding["acs"]) or "未對應 AC"
-        lines.append(f"  未解 {finding['id']}（{acs}）{finding['verdict']}：{shorten(finding['evidence'], 40)}")
+        lines.append(f"  問題追蹤 {finding['id']}（{acs}）{finding['status']}：{shorten(finding['evidence'], 40)}")
     for item in issue["triage"]:
         lines.append(f"  待拍板分流 {item['id']}：{shorten(item['question'], 40)}")
         if not item["recommendation"]:
@@ -569,6 +613,7 @@ BOARD_HTML = """<!DOCTYPE html>
     @media (max-width: 820px) { .detail-grid { grid-template-columns: 1fr; } }
     .box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
     .box-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .handoff-text { width: 100%; min-height: 90px; resize: vertical; background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font: inherit; line-height: 1.6; }
     .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
     .flow-step { padding: 4px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); }
     ul.acs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 12px; }
@@ -660,8 +705,9 @@ BOARD_HTML = """<!DOCTYPE html>
           btn.innerHTML = `
             <div class="card-title">${esc(item.title)}</div>
             <div class="card-plain">${esc(item.plain)}</div>
+            <div class="card-q">${item.nextRecipient ? `下一棒：${esc(item.nextRecipient)}` : item.holder === "結案" ? "已歸檔，無需轉貼" : "下一棒待確認"}</div>
             ${item.blockers.length || item.triage.length ? `<div class="card-q">待拍板：${esc([...item.blockers, ...item.triage].map(b => b.id).join("、"))}</div>` : ""}
-            ${item.findings.length ? `<div class="card-q c-fail">未解發現：${esc(item.findings.map(f => f.id).join("、"))}</div>` : ""}
+            ${item.findings.length ? `<div class="card-q">問題追蹤：${esc(item.findings.map(f => `${f.id} ${f.status}`).join("、"))}</div>` : ""}
             <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">
               <span>${esc(item.folder)} · ${esc(item.holder)}</span>
               <span>${pass}/${valid.length} AC</span>
@@ -692,8 +738,8 @@ BOARD_HTML = """<!DOCTYPE html>
         : "";
 
       const findingsHtml = cur.findings.length
-        ? `<div class="box warn"><div class="box-label c-fail">Codex 未解發現（${cur.findings.length} 條）${cur.holder === "Claude（待分流）" ? "：請 Claude 整理分流" : ""}</div>
-            <ul class="acs">${cur.findings.map(f => `<li><span><strong>${esc(f.id)}</strong>（${esc(f.acs.join("、") || "未對應 AC")}）：${esc(f.evidence || "（審查表格未列此發現，請看原檔）")}</span><span class="c-fail" style="flex-shrink:0;font-weight:600">${esc(f.verdict)}</span></li>`).join("")}</ul></div>`
+        ? `<div class="box"><div class="box-label">審查問題追蹤（${cur.findings.length} 條）</div>
+            <ul class="acs">${cur.findings.map(f => `<li><span><strong>${esc(f.id)}</strong>（${esc(f.acs.join("、") || "未對應 AC")}）：${esc(f.evidence || "（審查表格未列此發現，請看原檔）")}</span><span class="${f.status === '處理中' ? 'c-gemini' : f.status === '待 Codex 複審' ? 'c-codex' : 'c-user'}" style="flex-shrink:0;font-weight:600">${esc(f.status)}</span></li>`).join("")}</ul></div>`
         : "";
 
       const acsHtml = cur.acs.length
@@ -708,6 +754,14 @@ BOARD_HTML = """<!DOCTYPE html>
           </div>
           ${cur.misplacedInDone ? '<span class="pill c-fail">警告：放在 done/ 但尚未結案</span>' : ""}
         </div>
+        <div class="box">
+          <div class="box-label" style="color:var(--primary)">下一棒／貼給誰：${esc(cur.nextRecipient || (cur.holder === "結案" ? "無（已歸檔）" : "待確認"))}</div>
+          ${cur.nextOpener ? `
+            <label for="handoff-text" class="sub">${esc(cur.openerSource)} · 複製後貼到 ${esc(cur.nextRecipient)} 的對話</label>
+            <textarea id="handoff-text" class="handoff-text" readonly>${esc(cur.nextOpener)}</textarea>
+            <div class="actions"><button type="button" class="btn" id="copy-handoff">複製開場白</button><span id="copy-status" role="status" aria-live="polite"></span></div>
+          ` : `<div class="sub">${cur.holder === "結案" ? "接下來由妳依流程 push、合併，無需再轉交 AI。" : "請先查看原工單，確認目前輪到誰。"}</div>`}
+        </div>
         ${blockersHtml}${triageHtml}${findingsHtml}
         <div class="detail-grid">
           <div style="display:grid;gap:12px">
@@ -721,6 +775,19 @@ BOARD_HTML = """<!DOCTYPE html>
           </div>
         </div>
       `;
+      const copyButton = document.getElementById("copy-handoff");
+      if (copyButton) copyButton.onclick = async () => {
+        const field = document.getElementById("handoff-text");
+        const status = document.getElementById("copy-status");
+        try {
+          await navigator.clipboard.writeText(field.value);
+          status.textContent = `已複製，請貼給 ${cur.nextRecipient}`;
+        } catch {
+          field.focus();
+          field.select();
+          status.textContent = "無法自動複製，已選取文字，請按 Ctrl+C／⌘C。";
+        }
+      };
     }
 
     async function refreshData() {

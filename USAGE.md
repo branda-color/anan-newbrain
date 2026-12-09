@@ -73,6 +73,8 @@ New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME
 
 三家都在**業務專案根目錄**開。下面的開場白是「未掛載」版本；掛載後可以省略「先讀…」那段。
 
+每家交棒時會在該輪段落最後寫 `- 下一棒開場白：…`。看板詳情最上方顯示「下一棒／貼給誰」與「複製開場白」，複製後貼到對應工具的對話即可；舊工單未附這欄時，看板依目前流程產生基本開場白，不呼叫模型。更新看板腳本後，需重啟原本的看板伺服器再重新整理頁面。
+
 ### 步驟 1：Claude 開單
 
 > 先讀 `<ANAN>\claude\CLAUDE.md` 和 `<ANAN>\claude\skills\anan-spec\SKILL.md`。我要開一張單：<需求描述>
