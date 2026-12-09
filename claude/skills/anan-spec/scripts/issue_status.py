@@ -17,6 +17,10 @@ SUBHEADING = re.compile(r"^#{2,4}\s+(.+)")
 MERMAID_EDGE = re.compile(r'\[(?:"([^"]+)"|([^\]"]+))\]')
 AC_ID = re.compile(r"AC-\d+")
 FINDING_ID = re.compile(r"F-\d+")
+# 阻擋問題主句下方縮排的子項：選項 X／建議／不決定會卡住，其餘列為補充說明
+QUESTION_SUB_ITEM = re.compile(r"^\s+(?:[-*]|\d+[.、])\s+(.*)")
+QUESTION_OPTION = re.compile(r"^(?:選項|方案)\s*([A-Za-zＡ-Ｚ0-9]+)\s*[：:]\s*(.*)")
+QUESTION_FIELD = re.compile(r"^(\S*建議|不決定會卡住)\s*[：:]\s*(.*)")
 
 
 def split_sections(text):
@@ -70,12 +74,42 @@ def worst(*verdicts):
     return max(verdicts, key=VERDICT_PRIORITY.get)
 
 
+def parse_question(body, following, affected):
+    """整理阻擋問題：主句是要決定什麼，緊接的縮排子項依『選項／建議／不決定會卡住』分類，其餘列為補充。"""
+    question = {
+        "affected": sorted(affected, key=lambda ac: int(ac[3:])),
+        "question": body.strip(),
+        "options": [],
+        "recommendation": "",
+        "impact": "",
+        "details": [],
+    }
+    for line in following:
+        if not line.strip():
+            continue
+        sub = QUESTION_SUB_ITEM.match(line)
+        if not sub:
+            break
+        text = sub.group(1).replace("**", "").strip()
+        option = QUESTION_OPTION.match(text)
+        field = QUESTION_FIELD.match(text)
+        if option:
+            question["options"].append({"label": option.group(1), "text": option.group(2).strip()})
+        elif field and field.group(1) == "不決定會卡住":
+            question["impact"] = field.group(2).strip()
+        elif field:
+            question["recommendation"] = field.group(2).strip()
+        else:
+            question["details"].append(text)
+    return question
+
+
 def collect_records(sections):
     """依段落先後整理每條 AC 的紀錄，並找出尚未定案的阻擋問題。
 
     回傳 (records, open_blockers)：
     records 為 {AC 編號: {"text": 最新條文, "events": [(來源, 動作, 發現編號)]}}，依段落順序累積；
-    open_blockers 為 {Q 編號: 受影響的 AC 編號集合}，已定案的問題會被移除。
+    open_blockers 為 {Q 編號: parse_question 的結果}，已定案的問題會被移除。
     """
     records = {}
     open_blockers = {}
@@ -96,7 +130,7 @@ def collect_records(sections):
 
     for author, lines in sections:
         if author == "Claude 規格":
-            for line in lines:
+            for index, line in enumerate(lines):
                 item = SPEC_ITEM.match(line)
                 if not item:
                     continue
@@ -126,7 +160,9 @@ def collect_records(sections):
                     if action == "定案":
                         open_blockers.pop(item_id, None)
                     elif note and "阻擋" in note:
-                        open_blockers[item_id] = set(AC_ID.findall(note))
+                        open_blockers[item_id] = parse_question(
+                            body, lines[index + 1:], set(AC_ID.findall(note))
+                        )
                     continue
                 entry = record(item_id)
                 if action != "作廢":
@@ -364,7 +400,7 @@ def parse_issue(path, folder_kind):
     acs = []
     for ac_id in sorted(records, key=lambda ac: int(ac[3:])):
         entry = records[ac_id]
-        blockers = sorted(q_id for q_id, ac_ids in open_blockers.items() if ac_id in ac_ids)
+        blockers = sorted(q_id for q_id, q in open_blockers.items() if ac_id in q["affected"])
         acs.append(
             {
                 "id": ac_id,
@@ -380,10 +416,7 @@ def parse_issue(path, folder_kind):
         meta = [line.strip() for line in last_lines if line.strip().startswith("- ")][:3]
         latest_summary = f"{last_author}｜" + (" / ".join(meta) if meta else "已更新段落")
 
-    blockers_list = [
-        {"id": q_id, "affected": sorted(ac_ids)}
-        for q_id, ac_ids in sorted(open_blockers.items())
-    ]
+    blockers_list = [{"id": q_id, **q} for q_id, q in sorted(open_blockers.items())]
 
     return {
         "filename": path.name,
@@ -421,8 +454,11 @@ def report_issue(path, folder_kind="flat"):
     for ac in issue["acs"]:
         lines.append(f"  {ac['id']} {shorten(ac['text'])} → {ac['statusText']}")
     for blocker in issue["blockers"]:
+        lines.append(f"  待拍板 {blocker['id']}：{shorten(blocker['question'], 40)}")
         if not blocker["affected"]:
             lines.append(f"  注意：{blocker['id']} 標了阻擋但沒寫影響哪些 AC")
+        if not blocker["recommendation"]:
+            lines.append(f"  注意：{blocker['id']} 沒寫「建議：」")
     if issue["misplacedInDone"]:
         lines.append("  注意：此單放在 done/ 但狀態尚未結案，請移回 process/")
     return lines, issue["waitingForUser"], issue["misplacedInDone"]
@@ -481,6 +517,17 @@ BOARD_HTML = """<!DOCTYPE html>
     ul.acs li { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
     ul.acs li:last-child { border-bottom: 0; padding-bottom: 0; }
     .warn { border-color: var(--warning); }
+    .q-box { border-color: var(--warning); }
+    .q { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.6; }
+    .q:last-child { border-bottom: 0; padding-bottom: 0; }
+    .q-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+    .q-aff { font-size: 11px; color: var(--muted); }
+    .q ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+    .q-opt-label { display: inline-block; min-width: 1.6em; font-weight: 700; color: var(--primary); }
+    .q-rec { padding: 6px 10px; border-left: 3px solid var(--success); background: var(--card); border-radius: 0 6px 6px 0; }
+    .q-impact { color: var(--muted); font-size: 12px; }
+    .q-missing { color: var(--error); font-size: 12px; }
+    .card-q { font-size: 11px; color: var(--warning); }
     .c-user { color: var(--warning); } .c-gemini { color: var(--primary); } .c-codex { color: var(--accent); } .c-done { color: var(--success); } .c-fail { color: var(--error); }
   </style>
 </head>
@@ -521,6 +568,22 @@ BOARD_HTML = """<!DOCTYPE html>
       return "";
     }
 
+    function renderBlocker(b) {
+      const details = b.details.length ? `<ul>${b.details.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : "";
+      const options = b.options.length
+        ? `<ul>${b.options.map(o => `<li><span class="q-opt-label">${esc(o.label)}</span>${esc(o.text)}</li>`).join("")}</ul>`
+        : "";
+      const rec = b.recommendation
+        ? `<div class="q-rec">建議：${esc(b.recommendation)}</div>`
+        : '<div class="q-missing">（規格未寫建議）</div>';
+      const impact = b.impact ? `<div class="q-impact">不決定會卡住：${esc(b.impact)}</div>` : "";
+      return `<div class="q">
+        <div class="q-head"><strong>${esc(b.id)}</strong><span class="q-aff">影響 ${esc(b.affected.join("、") || "未指定")}</span></div>
+        <div>${esc(b.question)}</div>
+        ${details}${options}${rec}${impact}
+      </div>`;
+    }
+
     function render() {
       const board = document.getElementById("board");
       board.innerHTML = "";
@@ -539,6 +602,7 @@ BOARD_HTML = """<!DOCTYPE html>
           btn.innerHTML = `
             <div class="card-title">${esc(item.title)}</div>
             <div class="card-plain">${esc(item.plain)}</div>
+            ${item.blockers.length ? `<div class="card-q">待拍板：${esc(item.blockers.map(b => b.id).join("、"))}</div>` : ""}
             <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">
               <span>${esc(item.folder)} · ${esc(item.holder)}</span>
               <span>${pass}/${valid.length} AC</span>
@@ -561,7 +625,7 @@ BOARD_HTML = """<!DOCTYPE html>
         : '<span style="color:var(--muted)">（未附 Mermaid 流程圖）</span>';
 
       const blockersHtml = cur.blockers.length
-        ? `<div class="box warn"><div class="box-label c-user">待定案阻擋問題</div>${cur.blockers.map(b => `<div style="font-size:12px"><strong>${esc(b.id)}</strong>（影響 ${esc(b.affected.join("、") || "未指定")}）</div>`).join("")}</div>`
+        ? `<div class="box q-box"><div class="box-label c-user">待妳拍板（${cur.blockers.length} 題）</div>${cur.blockers.map(renderBlocker).join("")}</div>`
         : "";
 
       const acsHtml = cur.acs.length
@@ -576,12 +640,12 @@ BOARD_HTML = """<!DOCTYPE html>
           </div>
           ${cur.misplacedInDone ? '<span class="pill c-fail">警告：放在 done/ 但尚未結案</span>' : ""}
         </div>
+        ${blockersHtml}
         <div class="detail-grid">
           <div style="display:grid;gap:12px">
             <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div style="line-height:1.6">${esc(cur.plain)}</div></div>
             <div class="box"><div class="box-label">流程圖</div><div class="flow">${flowHtml}</div></div>
             ${cur.latestChange ? `<div class="box"><div class="box-label" style="color:var(--accent)">最新白話變更</div><div style="line-height:1.6">${esc(cur.latestChange)}</div></div>` : ""}
-            ${blockersHtml}
           </div>
           <div style="display:grid;gap:12px">
             <div class="box"><div class="box-label">驗收條件（AC）</div><ul class="acs">${acsHtml}</ul></div>
