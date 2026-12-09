@@ -393,10 +393,10 @@ def extract_plain_and_flow(text):
         if stripped.startswith("```mermaid"):
             in_mermaid = True
             continue
-        if stripped.startswith("```"):
-            in_mermaid = False
-            continue
         if in_mermaid:
+            if stripped.startswith("```"):
+                in_mermaid = False
+                continue
             for quoted, bare in MERMAID_EDGE.findall(stripped):
                 label = (quoted or bare).strip()
                 if label and label not in flow:
@@ -404,11 +404,11 @@ def extract_plain_and_flow(text):
             continue
         if stripped.startswith("- 流程圖"):
             continue
-        cleaned = re.sub(r"^-\s*改完有什麼差別[：:]\s*", "", stripped)
-        if cleaned:
+        cleaned = re.sub(r"^\s*-\s*改完有什麼差別[：:]\s*", "", line)
+        if cleaned.strip() or plain_parts:
             plain_parts.append(cleaned)
 
-    return title, " ".join(plain_parts) or "（尚未填寫白話懶人包）", flow, latest_change
+    return title, "\n".join(plain_parts).strip() or "（尚未填寫白話懶人包）", flow, latest_change
 
 
 def holder_column(holder):
@@ -609,15 +609,17 @@ BOARD_HTML = """<!DOCTYPE html>
     .bar { height: 5px; background: var(--card); border-radius: 999px; overflow: hidden; }
     .bar > div { height: 100%; background: var(--success); }
     .detail { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: grid; gap: 14px; }
-    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    @media (max-width: 820px) { .detail-grid { grid-template-columns: 1fr; } }
-    .box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .detail-grid > div { min-width: 0; align-content: start; }
+    @media (max-width: 820px) { .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+    .box { background: var(--card-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 8px; min-width: 0; align-content: start; }
     .box-label { font-size: 12px; font-weight: 700; color: var(--muted); }
     .handoff-text { width: 100%; min-height: 90px; resize: vertical; background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font: inherit; line-height: 1.6; }
     .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
     .flow-step { padding: 4px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); }
     ul.acs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 12px; }
     ul.acs li { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    ul.acs li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
     ul.acs li:last-child { border-bottom: 0; padding-bottom: 0; }
     .warn { border-color: var(--warning); }
     .q-box { border-color: var(--warning); }
@@ -632,6 +634,21 @@ BOARD_HTML = """<!DOCTYPE html>
     .q-missing { color: var(--error); font-size: 12px; }
     .card-q { font-size: 11px; color: var(--warning); }
     .c-user { color: var(--warning); } .c-gemini { color: var(--primary); } .c-codex { color: var(--accent); } .c-done { color: var(--success); } .c-fail { color: var(--error); }
+    .md { line-height: 1.65; font-size: 13px; word-break: break-word; }
+    .md > *:first-child { margin-top: 0; } .md > *:last-child { margin-bottom: 0; }
+    .md h1, .md h2, .md h3, .md h4 { margin: 12px 0 6px; font-weight: 700; line-height: 1.4; color: var(--fg); }
+    .md h1 { font-size: 16px; } .md h2 { font-size: 15px; } .md h3, .md h4 { font-size: 14px; }
+    .md p { margin: 6px 0; }
+    .md ul, .md ol { margin: 6px 0; padding-left: 20px; display: grid; gap: 4px; }
+    .md blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--primary); background: var(--card); color: var(--muted); border-radius: 0 6px 6px 0; }
+    .md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--card); border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px; }
+    .md pre { margin: 8px 0; padding: 10px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+    .md pre code { background: none; border: 0; padding: 0; }
+    .md a { color: var(--primary); text-decoration: none; } .md a:hover { text-decoration: underline; }
+    .md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+    .md table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+    .md th, .md td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+    .md th { background: var(--card); font-weight: 700; }
   </style>
 </head>
 <body>
@@ -661,6 +678,138 @@ BOARD_HTML = """<!DOCTYPE html>
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function plainSummary(md) {
+      return String(md)
+        .replace(/```[\\s\\S]*?```/g, " ")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/!\\[([^\\]]*)\\]\\([^)]*\\)/g, "$1")
+        .replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1")
+        .replace(/^\\s{0,3}(?:#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+[.)]\\s+)/gm, "")
+        .replace(/(\\*\\*|__|\\*|_|~~)/g, "")
+        .replace(/\\s+/g, " ")
+        .trim();
+    }
+
+    function safeUrl(url) {
+      const trimmed = url.trim();
+      if (/^(https?:|mailto:|\\/|#)/i.test(trimmed)) return trimmed;
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed;
+      return "#";
+    }
+
+    function renderInlineMd(text) {
+      const tokens = [];
+      const hold = html => {
+        const idx = tokens.length;
+        tokens.push(html);
+        return `\\u0000MD${idx}\\u0000`;
+      };
+      const formatStyled = s => esc(s)
+        .replace(/\\*\\*(.+?)\\*\\*|__(.+?)__/g, (_, a, b) => `<strong>${a || b}</strong>`)
+        .replace(/~~(.+?)~~/g, "<del>$1</del>")
+        .replace(/(^|[^*\\w])\\*([^*]+?)\\*(?!\\*)/g, "$1<em>$2</em>")
+        .replace(/(^|[^_\\w])_([^_]+?)_(?!_)/g, "$1<em>$2</em>");
+      let out = String(text).replace(/`([^`]+)`/g, (_, code) => hold(`<code>${esc(code)}</code>`));
+      out = out.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, (_, label, url) =>
+        hold(`<a href="${esc(safeUrl(url))}" target="_blank" rel="noopener noreferrer">${formatStyled(label)}</a>`)
+      );
+      return formatStyled(out).replace(/\\u0000MD(\\d+)\\u0000/g, (_, i) => tokens[Number(i)]);
+    }
+
+    function renderMarkdown(md) {
+      const lines = String(md).replace(/\\r\\n?/g, "\\n").split("\\n");
+      const html = [];
+      let i = 0;
+      const isTableSep = line => /^\\s*\\|?(?:\\s*:?-{3,}:?\\s*\\|)+\\s*:?-{3,}:?\\s*\\|?\\s*$/.test(line);
+      const splitCells = line => line.trim().replace(/^\\|/, "").replace(/\\|$/, "").split("|").map(c => c.trim());
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) { i++; continue; }
+
+        const fence = line.match(/^\\s{0,3}(`{3,}|~{3,})(.*)$/);
+        if (fence) {
+          const marker = fence[1][0];
+          const len = fence[1].length;
+          const lang = fence[2].trim();
+          const code = [];
+          i++;
+          while (i < lines.length) {
+            const end = lines[i].match(/^\\s{0,3}(`{3,}|~{3,})\\s*$/);
+            if (end && end[1][0] === marker && end[1].length >= len) { i++; break; }
+            code.push(lines[i++]);
+          }
+          html.push(`<pre><code${lang ? ` class="language-${esc(lang)}"` : ""}>${esc(code.join("\\n"))}</code></pre>`);
+          continue;
+        }
+
+        const heading = line.match(/^\\s{0,3}(#{1,4})\\s+(.+?)\\s*#*$/);
+        if (heading) {
+          const lvl = heading[1].length;
+          html.push(`<h${lvl}>${renderInlineMd(heading[2])}</h${lvl}>`);
+          i++; continue;
+        }
+
+        if (/^\\s{0,3}([-*_])(?:\\s*\\1){2,}\\s*$/.test(line)) {
+          html.push("<hr>");
+          i++; continue;
+        }
+
+        if (trimmed.startsWith(">")) {
+          const quote = [];
+          while (i < lines.length && lines[i].trim().startsWith(">")) {
+            quote.push(lines[i].replace(/^\\s*>\\s?/, ""));
+            i++;
+          }
+          html.push(`<blockquote>${renderMarkdown(quote.join("\\n"))}</blockquote>`);
+          continue;
+        }
+
+        if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const headers = splitCells(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+            rows.push(splitCells(lines[i++]));
+          }
+          const ths = headers.map(h => `<th>${renderInlineMd(h)}</th>`).join("");
+          const trs = rows.map(r => `<tr>${headers.map((_, idx) => `<td>${renderInlineMd(r[idx] || "")}</td>`).join("")}</tr>`).join("");
+          html.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+          continue;
+        }
+
+        const ulMatch = line.match(/^\\s*[-*+]\\s+(.*)$/);
+        const olMatch = line.match(/^\\s*\\d+[.)]\\s+(.*)$/);
+        if (ulMatch || olMatch) {
+          const tag = ulMatch ? "ul" : "ol";
+          const pattern = ulMatch ? /^\\s*[-*+]\\s+(.*)$/ : /^\\s*\\d+[.)]\\s+(.*)$/;
+          const items = [];
+          while (i < lines.length) {
+            const m = lines[i].match(pattern);
+            if (!m) break;
+            items.push(`<li>${renderInlineMd(m[1])}</li>`);
+            i++;
+          }
+          html.push(`<${tag}>${items.join("")}</${tag}>`);
+          continue;
+        }
+
+        const para = [];
+        while (i < lines.length) {
+          const curLine = lines[i];
+          if (!curLine.trim()) break;
+          if (/^\\s{0,3}(?:`{3,}|~{3,}|#{1,4}\\s+|>)\\s*/.test(curLine)) break;
+          if (/^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+)/.test(curLine)) break;
+          if (curLine.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) break;
+          para.push(renderInlineMd(curLine.trim()));
+          i++;
+        }
+        html.push(`<p>${para.join("<br>")}</p>`);
+      }
+      return html.join("");
     }
 
     function statusCls(k) {
@@ -704,7 +853,7 @@ BOARD_HTML = """<!DOCTYPE html>
           btn.className = "card" + (selected === item.filename ? " active" : "");
           btn.innerHTML = `
             <div class="card-title">${esc(item.title)}</div>
-            <div class="card-plain">${esc(item.plain)}</div>
+            <div class="card-plain">${esc(plainSummary(item.plain))}</div>
             <div class="card-q">${item.nextRecipient ? `下一棒：${esc(item.nextRecipient)}` : item.holder === "結案" ? "已歸檔，無需轉貼" : "下一棒待確認"}</div>
             ${item.blockers.length || item.triage.length ? `<div class="card-q">待拍板：${esc([...item.blockers, ...item.triage].map(b => b.id).join("、"))}</div>` : ""}
             ${item.findings.length ? `<div class="card-q">問題追蹤：${esc(item.findings.map(f => `${f.id} ${f.status}`).join("、"))}</div>` : ""}
@@ -765,7 +914,7 @@ BOARD_HTML = """<!DOCTYPE html>
         ${blockersHtml}${triageHtml}${findingsHtml}
         <div class="detail-grid">
           <div style="display:grid;gap:12px">
-            <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div style="line-height:1.6">${esc(cur.plain)}</div></div>
+            <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div class="md">${renderMarkdown(cur.plain)}</div></div>
             <div class="box"><div class="box-label">流程圖</div><div class="flow">${flowHtml}</div></div>
             ${cur.latestChange ? `<div class="box"><div class="box-label" style="color:var(--accent)">最新白話變更</div><div style="line-height:1.6">${esc(cur.latestChange)}</div></div>` : ""}
           </div>
