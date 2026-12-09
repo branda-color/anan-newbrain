@@ -10,7 +10,7 @@ import webbrowser
 
 SECTION_HEADING = re.compile(r"^###\s*(Claude 規格|Gemini 交付|Codex 審查)\s*[｜|]")
 SPEC_ITEM = re.compile(
-    r"^\s*-\s*\*\*(AC-\d+|Q-\d+|F-\d+)\s*(修改為|新增|作廢|定案|裁決)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
+    r"^\s*-\s*\*\*(AC-\d+|Q-\d+|F-\d+)\s*(修改為|新增|作廢|定案|裁決|分流)?\*\*\s*([（(][^）)]*[）)])?\s*[：:]\s*(.*)"
 )
 META_FIELD = re.compile(r"^\s*-\s*\*{0,2}(交棒|整體結論)\*{0,2}\s*[：:]\*{0,2}\s*(.*)")
 SUBHEADING = re.compile(r"^#{2,4}\s+(.+)")
@@ -18,6 +18,7 @@ MERMAID_EDGE = re.compile(r'\[(?:"([^"]+)"|([^\]"]+))\]')
 AC_ID = re.compile(r"AC-\d+")
 FINDING_ID = re.compile(r"F-\d+")
 # 阻擋問題主句下方縮排的子項：選項 X／建議／不決定會卡住，其餘列為補充說明
+FINDING_HEADING = re.compile(r"^(?:#{2,5}\s+|\*\*)(F-\d+)\s*[｜|]\s*(.*?)(?:\*\*)?\s*$")
 QUESTION_SUB_ITEM = re.compile(r"^\s+(?:[-*]|\d+[.、])\s+(.*)")
 QUESTION_OPTION = re.compile(r"^(?:選項|方案)\s*([A-Za-zＡ-Ｚ0-9]+)\s*[：:]\s*(.*)")
 QUESTION_FIELD = re.compile(r"^(\S*建議|不決定會卡住)\s*[：:]\s*(.*)")
@@ -107,12 +108,17 @@ def parse_question(body, following, affected):
 def collect_records(sections):
     """依段落先後整理每條 AC 的紀錄，並找出尚未定案的阻擋問題。
 
-    回傳 (records, open_blockers)：
+    回傳 (records, open_blockers, findings, pending_triage)：
     records 為 {AC 編號: {"text": 最新條文, "events": [(來源, 動作, 發現編號)]}}，依段落順序累積；
-    open_blockers 為 {Q 編號: parse_question 的結果}，已定案的問題會被移除。
+    open_blockers 為 {Q 編號: parse_question 的結果}，已定案的問題會被移除；
+    findings 為尚未關閉的發現 [{id, verdict, acs, evidence}]，evidence 取 Codex 最近一次提到它的表格列；
+    pending_triage 為 {F 編號: parse_question 的結果}，Claude 已寫分流、尚待使用者裁決的發現。
     """
     records = {}
     open_blockers = {}
+    pending_triage = {}
+    # {F 編號: Codex 最近一次提到它的表格列證據}
+    finding_evidence = {}
     finding_to_acs = {}
     # 跨輪保留尚未關閉的發現 {F 編號: 判定}，直到 Codex 在某輪標為通過或已修正
     open_findings = {}
@@ -135,7 +141,26 @@ def collect_records(sections):
                 if not item:
                     continue
                 item_id, action, note, body = item.groups()
+                if item_id.startswith("F-") and action == "分流":
+                    # 分流段把 Codex 退件整理成選擇題等使用者裁決；舊格式審查沒把 F 放進表格時，由分流補上對應 AC
+                    affected = set(AC_ID.findall(note or ""))
+                    if affected:
+                        finding_to_acs.setdefault(item_id, set()).update(affected)
+                    open_findings.setdefault(item_id, "未通過")
+                    delivered_findings.discard(item_id)
+                    pending_triage[item_id] = parse_question(
+                        body, lines[index + 1:], finding_to_acs.get(item_id, set())
+                    )
+                    for ac_id in finding_to_acs.get(item_id, ()):
+                        record(ac_id)["events"].append(("審查", open_findings[item_id], remaining(ac_id)))
+                    continue
                 if item_id.startswith("F-"):
+                    pending_triage.pop(item_id, None)
+                    affected = set(AC_ID.findall(note or ""))
+                    if affected:
+                        finding_to_acs.setdefault(item_id, set()).update(affected)
+                    if action == "裁決" and body.lstrip().startswith("維持"):
+                        open_findings.setdefault(item_id, "未通過")
                     # 撤回關閉發現；維持則發現仍未解，Gemini 須照原發現修正。
                     # 裁決後重算受影響的 AC：還有未交付修正的發現就退回 Gemini，只剩已交付待審的發現則等 Codex
                     ruling = body.lstrip()
@@ -186,6 +211,8 @@ def collect_records(sections):
         else:
             # 同一輪複審若同一條 AC 拆成多個 F-XX 列，以最嚴格判定為準（未通過 > 證據不足 > 通過）
             round_verdicts = {}
+            # 以第一欄寫了 F 編號的列視為該發現的正式判定；只在證據欄順帶提到的不算
+            round_findings = {f for cells in table_rows(lines) for f in FINDING_ID.findall(cells[0])}
             for cells in table_rows(lines):
                 if len(cells) < 2:
                     continue
@@ -207,10 +234,22 @@ def collect_records(sections):
                     round_verdicts[ac_id] = worst(round_verdicts.get(ac_id, "通過"), verdict)
                 for finding in row_findings:
                     delivered_findings.discard(finding)
+                    finding_evidence[finding] = " ｜ ".join(cells[1:])
                     if verdict == "通過":
                         open_findings.pop(finding, None)
                     else:
                         open_findings[finding] = verdict
+
+            # 只寫在小標題或粗體段落、沒進判定表的發現（如 `#### F-04｜P2｜標題`），仍列為未解，避免看板漏看
+            for line in lines:
+                heading = FINDING_HEADING.match(line)
+                if not heading or heading.group(1) in round_findings:
+                    continue
+                finding = heading.group(1)
+                open_findings[finding] = "未通過"
+                delivered_findings.discard(finding)
+                finding_evidence[finding] = heading.group(2).strip()
+                finding_to_acs.setdefault(finding, set()).update(AC_ID.findall(heading.group(2)))
 
             # 本輪沒被提到的舊發現仍未關閉，一併計入該 AC 的判定
             for ac_id, verdict in round_verdicts.items():
@@ -221,7 +260,16 @@ def collect_records(sections):
                 # Codex 已審過這條 AC，仍未解的發現回到待 Gemini 修正
                 delivered_findings.difference_update(still_open)
 
-    return records, open_blockers
+    findings = [
+        {
+            "id": finding,
+            "verdict": verdict,
+            "acs": sorted(finding_to_acs.get(finding, ()), key=lambda ac: int(ac[3:])),
+            "evidence": finding_evidence.get(finding, ""),
+        }
+        for finding, verdict in sorted(open_findings.items(), key=lambda item: int(item[0][2:]))
+    ]
+    return records, open_blockers, findings, pending_triage
 
 
 def current_holder(sections):
@@ -248,17 +296,9 @@ def current_holder(sections):
             return "Gemini（待實作）"
         # 交棒欄加入前的舊交付紀錄沒有這欄，沿用「交付後輪到 Codex」
         return "Codex（待審查）" if author == "Gemini 交付" else "無法判讀（缺少交棒欄）"
-    # 需修正與待裁決可能同時出現，兩方都要列出，避免使用者漏看裁決
-    needs_fix = "需修正" in value or "未通過" in value
-    needs_ruling = "待定案" in value or "待裁決" in value
-    if needs_fix and needs_ruling:
-        return "Gemini（待修正）、使用者（待裁決）"
-    if needs_fix:
-        return "Gemini（待修正）"
-    if "待補證據" in value:
-        return "使用者（待補證據）"
-    if needs_ruling:
-        return "使用者（待裁決）"
+    # 退件不直接交 Gemini：需修正、待補證據、待裁決都先回 Claude 整理分流，再由使用者拍板
+    if any(word in value for word in ("需修正", "未通過", "待補證據", "待定案", "待裁決")):
+        return "Claude（待分流）"
     if "通過" in value:
         return "結案"
     return "無法判讀（缺少整體結論）"
@@ -284,7 +324,11 @@ def ac_status(entry, blockers, holder):
     if action == "證據不足":
         return "待補證據"
     suffix = f"（{'、'.join(findings)}）" if findings else ""
-    return f"需修正，退回 Gemini{suffix}"
+    if holder.startswith("Gemini"):
+        return f"需修正，退回 Gemini{suffix}"
+    if holder.startswith("使用者"):
+        return f"需修正，待使用者拍板{suffix}"
+    return f"需修正，待 Claude 分流{suffix}"
 
 
 def shorten(text, limit=20):
@@ -362,7 +406,7 @@ def extract_plain_and_flow(text):
 def holder_column(holder):
     if holder == "結案":
         return "done"
-    if "使用者" in holder or holder.startswith("無法判讀"):
+    if "使用者" in holder or "Claude" in holder or holder.startswith("無法判讀"):
         return "user"
     if "Gemini" in holder:
         return "gemini"
@@ -393,7 +437,7 @@ def status_key_for_ac(entry, blockers, holder):
 def parse_issue(path, folder_kind):
     text = path.read_text(encoding="utf-8-sig")
     sections = split_sections(text)
-    records, open_blockers = collect_records(sections)
+    records, open_blockers, findings, pending_triage = collect_records(sections)
     holder = current_holder(sections)
     title, plain, flow, latest_change = extract_plain_and_flow(text)
 
@@ -417,6 +461,9 @@ def parse_issue(path, folder_kind):
         latest_summary = f"{last_author}｜" + (" / ".join(meta) if meta else "已更新段落")
 
     blockers_list = [{"id": q_id, **q} for q_id, q in sorted(open_blockers.items())]
+    triage_list = [
+        {"id": f_id, **q} for f_id, q in sorted(pending_triage.items(), key=lambda item: int(item[0][2:]))
+    ]
 
     return {
         "filename": path.name,
@@ -429,8 +476,10 @@ def parse_issue(path, folder_kind):
         "latestChange": latest_change,
         "acs": acs,
         "blockers": blockers_list,
+        "findings": findings,
+        "triage": triage_list,
         "latest": latest_summary,
-        "waitingForUser": "使用者" in holder or bool(open_blockers),
+        "waitingForUser": "使用者" in holder or "Claude" in holder or bool(open_blockers),
         "misplacedInDone": folder_kind == "done" and holder != "結案",
     }
 
@@ -459,6 +508,15 @@ def report_issue(path, folder_kind="flat"):
             lines.append(f"  注意：{blocker['id']} 標了阻擋但沒寫影響哪些 AC")
         if not blocker["recommendation"]:
             lines.append(f"  注意：{blocker['id']} 沒寫「建議：」")
+    for finding in issue["findings"]:
+        acs = "、".join(finding["acs"]) or "未對應 AC"
+        lines.append(f"  未解 {finding['id']}（{acs}）{finding['verdict']}：{shorten(finding['evidence'], 40)}")
+    for item in issue["triage"]:
+        lines.append(f"  待拍板分流 {item['id']}：{shorten(item['question'], 40)}")
+        if not item["recommendation"]:
+            lines.append(f"  注意：{item['id']} 分流沒寫「建議：」")
+    if issue["holder"] == "Claude（待分流）":
+        lines.append("  Codex 退件：請 Claude 逐條整理 F-XX 分流，由使用者拍板後再交 Gemini")
     if issue["misplacedInDone"]:
         lines.append("  注意：此單放在 done/ 但狀態尚未結案，請移回 process/")
     return lines, issue["waitingForUser"], issue["misplacedInDone"]
@@ -548,7 +606,7 @@ BOARD_HTML = """<!DOCTYPE html>
   </div>
   <script>
     const COLS = [
-      { key: "user", label: "等妳拍板", color: "var(--warning)", cls: "c-user" },
+      { key: "user", label: "等妳拍板／Claude 分流", color: "var(--warning)", cls: "c-user" },
       { key: "gemini", label: "Gemini 施工／修正", color: "var(--primary)", cls: "c-gemini" },
       { key: "codex", label: "Codex 審查中", color: "var(--accent)", cls: "c-codex" },
       { key: "done", label: "已結案", color: "var(--success)", cls: "c-done" }
@@ -602,7 +660,8 @@ BOARD_HTML = """<!DOCTYPE html>
           btn.innerHTML = `
             <div class="card-title">${esc(item.title)}</div>
             <div class="card-plain">${esc(item.plain)}</div>
-            ${item.blockers.length ? `<div class="card-q">待拍板：${esc(item.blockers.map(b => b.id).join("、"))}</div>` : ""}
+            ${item.blockers.length || item.triage.length ? `<div class="card-q">待拍板：${esc([...item.blockers, ...item.triage].map(b => b.id).join("、"))}</div>` : ""}
+            ${item.findings.length ? `<div class="card-q c-fail">未解發現：${esc(item.findings.map(f => f.id).join("、"))}</div>` : ""}
             <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">
               <span>${esc(item.folder)} · ${esc(item.holder)}</span>
               <span>${pass}/${valid.length} AC</span>
@@ -628,6 +687,15 @@ BOARD_HTML = """<!DOCTYPE html>
         ? `<div class="box q-box"><div class="box-label c-user">待妳拍板（${cur.blockers.length} 題）</div>${cur.blockers.map(renderBlocker).join("")}</div>`
         : "";
 
+      const triageHtml = cur.triage.length
+        ? `<div class="box q-box"><div class="box-label c-user">待妳拍板的退件（${cur.triage.length} 條）</div>${cur.triage.map(renderBlocker).join("")}</div>`
+        : "";
+
+      const findingsHtml = cur.findings.length
+        ? `<div class="box warn"><div class="box-label c-fail">Codex 未解發現（${cur.findings.length} 條）${cur.holder === "Claude（待分流）" ? "：請 Claude 整理分流" : ""}</div>
+            <ul class="acs">${cur.findings.map(f => `<li><span><strong>${esc(f.id)}</strong>（${esc(f.acs.join("、") || "未對應 AC")}）：${esc(f.evidence || "（審查表格未列此發現，請看原檔）")}</span><span class="c-fail" style="flex-shrink:0;font-weight:600">${esc(f.verdict)}</span></li>`).join("")}</ul></div>`
+        : "";
+
       const acsHtml = cur.acs.length
         ? cur.acs.map(a => `<li><span><strong>${esc(a.id)}</strong>：${esc(a.text)}</span><span class="${statusCls(a.statusKey)}" style="flex-shrink:0;font-weight:600">${esc(a.statusText)}</span></li>`).join("")
         : '<li style="color:var(--muted)">尚未定義 AC</li>';
@@ -640,7 +708,7 @@ BOARD_HTML = """<!DOCTYPE html>
           </div>
           ${cur.misplacedInDone ? '<span class="pill c-fail">警告：放在 done/ 但尚未結案</span>' : ""}
         </div>
-        ${blockersHtml}
+        ${blockersHtml}${triageHtml}${findingsHtml}
         <div class="detail-grid">
           <div style="display:grid;gap:12px">
             <div class="box"><div class="box-label" style="color:var(--primary)">白話懶人包</div><div style="line-height:1.6">${esc(cur.plain)}</div></div>

@@ -99,19 +99,23 @@ Claude 會問清楚目標、範圍、錯誤邊界，再寫出 issue 檔。交棒
 
 > 先讀 `<ANAN>\codex\AGENTS.md` 和 `<ANAN>\codex\skills\anan-review\SKILL.md`。審查 `docs/issues/process/<檔名>.md` 最新一輪的 Gemini 交付。
 
-完成後檢查審查段有沒有：整體結論、三筆指紋比對結果、逐條判定表、問題的 `F-XX` 編號。Codex 只提交審查段（`review: …`）。
+完成後檢查審查段有沒有：交棒欄、整體結論、三筆指紋比對結果、逐條判定表，以及每個 `F-XX` 都在表格裡佔一列。Codex 只提交審查段（`review: …`）。
 
 ### 步驟 5：看結論決定下一步
 
 | Codex 整體結論 | 你接著做 |
 |---|---|
-| 需修正 | 回 Gemini：「處理 `docs/issues/process/<檔名>.md` 最新一輪審查的 F-XX」 |
-| 待補證據 | 看缺什麼證據，通常回 Gemini 補測 |
+| 需修正 | 回 Claude 分流：「分流 `docs/issues/process/<檔名>.md` 最新一輪審查的 F-XX」 |
+| 待補證據 | 同上，回 Claude 分流，決定交 Gemini 補測或請 Codex 重跑 |
 | 通過 | 結案，見步驟 6 |
+
+**退件不直接交 Gemini。** Claude 會逐條查證 F-XX，在 issue 檔寫「退件分流」，每條附是否成立、選項（交 Gemini 修正／撤回／改規格）與建議，看板詳情也會顯示。你選完後 Claude 寫裁決：
+
+- 有任何一條要修：交棒「交 Gemini 實作」，回 Gemini：「處理 `docs/issues/process/<檔名>.md` 裁決維持的 F-XX」。
+- 全部撤回：Claude 確認 Codex 審查後程式沒被動過，就寫「結案（使用者裁決）」，不用再送 Codex。
 
 Gemini 對某個 `F-XX` 有異議時，交付段的交棒會寫「待使用者裁決」。這時**不要送 Codex**，先回 Claude：「裁決 `docs/issues/process/<檔名>.md` 的 F-XX 爭議」。你決定維持或撤回後，Claude 會把交棒改成交給 Gemini 或 Codex。
 
-Codex 判需修正，但你認為發現本身不成立（例如前提不會發生）時，也是回 Claude：「撤回 `docs/issues/process/<檔名>.md` 的 F-XX，結案」。Claude 確認 Codex 審查後程式沒被動過，就會寫「結案（使用者裁決）」，不用再送 Codex。
 
 ### 步驟 6：結案歸檔
 
