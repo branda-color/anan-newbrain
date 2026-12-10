@@ -569,7 +569,9 @@ def report_issue(path, folder_kind="flat"):
 def load_board_payload(base_dir):
     process_files, done_files, is_split = resolve_issue_files(base_dir)
     issues = [parse_issue(p, "process" if is_split else "flat") for p in process_files]
-    issues.extend(parse_issue(p, "done") for p in done_files)
+    # done/ 的單已歸檔、不需處理，看板只保留誤放進 done/ 的未結案單作為提醒。
+    done_issues = (parse_issue(p, "done") for p in done_files)
+    issues.extend(i for i in done_issues if i["misplacedInDone"])
     return {"baseDir": str(base_dir), "issues": issues}
 
 
@@ -672,7 +674,7 @@ BOARD_HTML = """<!DOCTYPE html>
       { key: "user", label: "等妳拍板／Claude 分流", color: "var(--warning)", cls: "c-user" },
       { key: "gemini", label: "Gemini 施工／修正", color: "var(--primary)", cls: "c-gemini" },
       { key: "codex", label: "Codex 審查中", color: "var(--accent)", cls: "c-codex" },
-      { key: "done", label: "已結案", color: "var(--success)", cls: "c-done" }
+      { key: "done", label: "Codex 通過／待 Claude 歸檔", color: "var(--success)", cls: "c-done" }
     ];
     let issues = [];
     let selected = null;

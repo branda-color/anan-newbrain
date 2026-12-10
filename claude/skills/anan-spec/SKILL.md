@@ -202,7 +202,7 @@ python "<本 Skill 目錄>/scripts/issue_status.py" --all      # 一併包含 do
 python "<本 Skill 目錄>/scripts/issue_status.py" --serve    # 開啟本機零 Token 視覺化看板
 ```
 
-腳本只讀不寫，不影響 Codex 的工作樹指紋，也不會在業務專案內產生任何 HTML 檔案。預設只掃 `docs/issues/process/`（向下相容扁平 `docs/issues/`），已歸檔到 `done/` 的單加上 `--all` 才會列出；`--serve` 模式會起一個本機小伺服器即時讀取 `.md` 繪製四欄看板（等妳拍板／Claude 分流、Gemini 施工中、Codex 審查中、已結案），詳情頁列出待拍板的問題、待拍板的退件與 Codex 未解發現。
+腳本只讀不寫，不影響 Codex 的工作樹指紋，也不會在業務專案內產生任何 HTML 檔案。預設只掃 `docs/issues/process/`（向下相容扁平 `docs/issues/`），已歸檔到 `done/` 的單加上 `--all` 才會列出；`--serve` 模式會起一個本機小伺服器即時讀取 `.md` 繪製四欄看板（等妳拍板／Claude 分流、Gemini 施工中、Codex 審查中、Codex 通過／待 Claude 歸檔）；看板只讀 `process/`，已歸檔到 `done/` 的單不顯示，誤放進 `done/` 的未結案單例外，會帶警告列出。詳情頁列出待拍板的問題、待拍板的退件與 Codex 未解發現。
 
 ### 判讀依據與限制
 
