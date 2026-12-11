@@ -73,6 +73,12 @@ Codex 退件會先經 Claude 分流、使用者裁決，檔尾 Claude 規格段�
 >
 > 本 Skill 的 `work_version.py` 與 Claude `anan-spec`、Codex `anan-review` 的同名腳本必須保持相同內容，三方指紋才可互相比對。
 
+> **工具輸出精簡原則**：每次工具輸出都會留在對話裡，之後每一步都會重新送給模型，冗長輸出會反覆計費。
+> - 取樣命令只保留 stdout 的 JSON 那一行，丟棄 stderr（如 git 的 CRLF 警告）：bash 加 `2>/dev/null`，PowerShell 加 `2>$null`。
+> - 開發中先只跑本單相關的測試檔；交付前再跑一次專案指定的全套測試，作為受測版本的採認依據。
+> - 測試輸出只看結尾摘要，例如 `pytest -q --show-capture=no 2>&1 | tail -n 15`（PowerShell 用 `| Select-Object -Last 15`）。
+> - 有測試失敗時，只重跑該失敗測試並看精簡錯誤段落（如 `pytest <測試節點> -q --tb=short`），不重印整套 log。
+
 追加前先重讀原 Issue MD 檔尾，完整保留三方既有歷史紀錄，於檔尾附上本輪交付段落：
 
 ```markdown

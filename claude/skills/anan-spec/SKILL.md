@@ -135,7 +135,7 @@ AC-01、AC-02（第 N 版）、AC-04（第 N 版）
 - **爭議由使用者裁決**：Gemini 對 `F-XX` 提出反證、交棒標為待使用者裁決時，Claude 整理雙方依據與各自影響給使用者決定，與阻擋 `Q-XX` 同一套流程。裁決寫成 `**F-XX 裁決**：維持` 或 `撤回`；撤回的發現不再算未解。裁決後已交付內容不需重做時交棒寫「交 Codex 審查」，需要修改 AC 時寫「交 Gemini 實作」。
 - **使用者裁決結案**：使用者明確決定結案，且同時符合下列條件時，交棒可寫「結案（使用者裁決）」，不再送 Codex 複審：
   - 最後一段是 Codex 審查，其餘驗收條件均已判通過，未通過的只因本版撤回的發現。
-  - Claude 寫入前於主機在業務專案根目錄執行 `python "<本 Skill 目錄>/scripts/work_version.py" . --exclude docs/issues` 重新取樣（本 Skill 與 Gemini `anan-dev`、Codex `anan-review` 的同名腳本必須保持相同內容），程式指紋與 Codex 審查時一致，並把取樣結果寫進本版的結案依據。
+  - Claude 寫入前於主機在業務專案根目錄執行 `python "<本 Skill 目錄>/scripts/work_version.py" . --exclude docs/issues` 重新取樣（本 Skill 與 Gemini `anan-dev`、Codex `anan-review` 的同名腳本必須保持相同內容），程式指紋與 Codex 審查時一致，並把取樣結果寫進本版的結案依據。取樣命令加上 `2>/dev/null`（PowerShell 用 `2>$null`）丟棄 git 的 CRLF 警告，只保留 JSON 那一行。
   - 任一條件不符時，交棒改寫「交 Codex 審查」。
 - **範圍變大就開新單**：變更若會新增端點或跨出原工作範圍，另開新 issue 並互相標註依賴，不把原單撐成多閉環。
 
