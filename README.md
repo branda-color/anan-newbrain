@@ -39,7 +39,8 @@ anan-newbrain/
 └── codex/                               # 獨立審查端（對應 ~/.codex/）
     ├── AGENTS.md
     └── skills/
-        └── anan-review/                 # 逐條驗收，審查與複審寫回原 issue MD
+        ├── anan-review/                 # 逐條驗收，審查與複審寫回原 issue MD
+        └── anan-audit/                  # 階段性全專案唯讀體檢（Bug、資安、負載、冗碼排序）
 ```
 
 ## 共用 Issue 協作流程
@@ -57,6 +58,7 @@ anan-newbrain/
 ```bash
 python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues            # 預設掃描 process/
 python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues --all      # 一併列出 done/
+python claude/skills/anan-spec/scripts/issue_status.py <業務專案> --debt                 # 掃描 shortcut: 技術債標記
 python claude/skills/anan-spec/scripts/issue_status.py <業務專案>/docs/issues --serve    # 開啟本機零 Token 視覺化看板
 ```
 

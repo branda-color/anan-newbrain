@@ -201,6 +201,7 @@ Codex 整體結論為需修正或待補證據時，不直接交 Gemini。Claude 
 ```bash
 python "<本 Skill 目錄>/scripts/issue_status.py"            # 預設掃描 docs/issues/process/
 python "<本 Skill 目錄>/scripts/issue_status.py" --all      # 一併包含 docs/issues/done/
+python "<本 Skill 目錄>/scripts/issue_status.py" --debt     # 掃描專案內 shortcut: 技術債標記（零 Token）
 python "<本 Skill 目錄>/scripts/issue_status.py" --serve    # 開啟本機零 Token 視覺化看板
 ```
 

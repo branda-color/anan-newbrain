@@ -3,6 +3,7 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -22,6 +23,19 @@ FINDING_HEADING = re.compile(r"^(?:#{2,5}\s+|\*\*)(F-\d+)\s*[｜|]\s*(.*?)(?:\*\
 QUESTION_SUB_ITEM = re.compile(r"^\s+(?:[-*]|\d+[.、])\s+(.*)")
 QUESTION_OPTION = re.compile(r"^(?:選項|方案)\s*([A-Za-zＡ-Ｚ0-9]+)\s*[：:]\s*(.*)")
 QUESTION_FIELD = re.compile(r"^(\S*建議|不決定會卡住)\s*[：:]\s*(.*)")
+SHORTCUT_LINE = re.compile(r"(?:#|//|/\*|--|<!--)\s*shortcut\s*:\s*(.+)", re.IGNORECASE)
+DEBT_SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    ".next",
+    ".pytest_cache",
+    ".mypy_cache",
+}
 
 
 def split_sections(text):
@@ -996,10 +1010,41 @@ def serve_board(base_dir, port, open_browser):
         server.server_close()
 
 
+def scan_shortcuts(root_dir):
+    """掃描專案內所有註解中的 shortcut: 技術債標記，回傳 [(相對路徑, 行號, 說明)]。"""
+    root = Path(root_dir).resolve()
+    findings = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        # 剪枝：跳過常見依賴/建置目錄，以及 docs/issues 避免把規格範例誤報為程式技術債
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in DEBT_SKIP_DIRS and (rel_dir / d).as_posix() != "docs/issues"
+        )
+        for name in sorted(filenames):
+            file_path = Path(dirpath) / name
+            if file_path.suffix.lower() == ".md":
+                continue
+            try:
+                if file_path.stat().st_size > 1_048_576:
+                    continue
+                content = file_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            rel_path = file_path.relative_to(root).as_posix()
+            for lineno, line in enumerate(content.splitlines(), start=1):
+                match = SHORTCUT_LINE.search(line)
+                if match:
+                    note = re.sub(r"(?:\*/|-->)\s*$", "", match.group(1)).strip()
+                    findings.append((rel_path, lineno, note))
+    return findings
+
+
 def main():
-    parser = argparse.ArgumentParser(description="掃描共用 issue MD 進度或開啟本機看板")
-    parser.add_argument("dir", nargs="?", default="docs/issues", help="issue 根目錄（預設 docs/issues）")
+    parser = argparse.ArgumentParser(description="掃描共用 issue MD 進度、技術債標記或開啟本機看板")
+    parser.add_argument("dir", nargs="?", default=None, help="issue 根目錄（預設 docs/issues；搭配 --debt 時預設為目前目錄）")
     parser.add_argument("--all", action="store_true", help="終端機模式一併列出 done/ 內的已結案 issue")
+    parser.add_argument("--debt", action="store_true", help="掃描專案程式碼內的 shortcut: 技術債標記（零 Token）")
     parser.add_argument("--serve", action="store_true", help="開啟本機零 Token 視覺化看板")
     parser.add_argument("--port", type=int, default=8765, help="看板連接埠（預設 8765）")
     parser.add_argument("--no-browser", action="store_true", help="啟動看板時不自動開啟瀏覽器")
@@ -1008,7 +1053,20 @@ def main():
     # Windows 導向檔案或管線時預設不是 UTF-8，固定輸出編碼避免中文亂碼
     sys.stdout.reconfigure(encoding="utf-8")
 
-    issues_dir = Path(args.dir)
+    if args.debt:
+        target = Path(args.dir or ".")
+        if not target.is_dir():
+            sys.exit(f"找不到掃描目錄：{target}")
+        debts = scan_shortcuts(target)
+        if not debts:
+            print("目前沒有發現任何 shortcut: 技術債標記")
+            return
+        print(f"發現 {len(debts)} 筆 shortcut: 技術債：")
+        for rel_path, lineno, note in debts:
+            print(f"- {rel_path}:{lineno} — {note}")
+        return
+
+    issues_dir = Path(args.dir or "docs/issues")
     if not issues_dir.is_dir():
         sys.exit(f"找不到 issue 目錄：{issues_dir}")
 
