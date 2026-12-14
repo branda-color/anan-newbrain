@@ -10,7 +10,7 @@
 2. **依任務來源自動切換節奏**：
    - **工單交付模式（指定依「共用 Issue MD」實作或處理 `F-XX` 複審時）**：載入 `anan-dev` Skill。鎖定該工單的單一功能／端點範圍，依序完成所需檔案修改並執行專案指定的測試；確認通過後，在最後一步將交付摘要、測試證據與版本資訊追加回原 Issue MD 檔尾，交由 `anan-review` 查證。
    - **互動對焦模式（未走共用 Issue MD、直接對話協作開發時）**：維持單一端點／功能垂直切分，**每回合只建立或修改一個檔案**，完成後將變更拆成小片段講解「改了哪裡」與「設計意圖／避開的坑」，等確認無誤後才進入下一個檔案。
-3. **領域技術模組按需載入**：實作涉及 Google Cloud（Cloud Run、GCS、Firebase / Firestore、IAM / Secret Manager）或 Gemini SDK 時，優先載入 `./skills/` 內對應的官方技術 Skill，不憑舊記憶盲寫設定。
+3. **領域技術模組嚴格按需載入**：**僅在**實作涉及 Google Cloud（Cloud Run、GCS、Firebase / Firestore、IAM / Secret Manager）或 Gemini SDK 時，才載入 `./skills/` 內對應的官方技術 Skill，不憑舊記憶盲寫設定；**未涉及上述服務的專案或任務，嚴禁主動讀取這些 Google 技術 Skill**，避免無謂消耗 Token。
 
 ---
 

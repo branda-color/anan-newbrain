@@ -45,10 +45,14 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\anan-spec" -Target "$HOM
 
 ```powershell
 New-Item -ItemType Junction -Path "$HOME\.codex\skills\anan-review" -Target "$HOME\anan-newbrain\codex\skills\anan-review"
+New-Item -ItemType Junction -Path "$HOME\.codex\skills\anan-audit" -Target "$HOME\anan-newbrain\codex\skills\anan-audit"
 ```
 
 ```powershell
-New-Item -ItemType Junction -Path "$HOME\.gemini\skills\anan-dev" -Target "$HOME\anan-newbrain\gemini\skills\anan-dev"
+# 全域一起掛載 anan-dev 與 6 個 Google 技術 Skills（GEMINI.md 已規定僅在用到 GCP／Gemini SDK 時才載入）
+Get-ChildItem "$HOME\anan-newbrain\gemini\skills" -Directory | ForEach-Object {
+  New-Item -ItemType Junction -Path "$HOME\.gemini\skills\$($_.Name)" -Target $_.FullName
+}
 ```
 
 入口檔不要用捷徑蓋掉，原本已有內容的話會被覆蓋：
