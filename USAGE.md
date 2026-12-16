@@ -61,6 +61,8 @@ Get-ChildItem "$HOME\anan-newbrain\gemini\skills" -Directory | ForEach-Object {
 - `~/.gemini/GEMINI.md`：同樣加一行 `@` 引用 `<ANAN>/gemini/GEMINI.md`。
 - `~/.codex/AGENTS.md`：沒有這個檔就直接複製 `<ANAN>\codex\AGENTS.md` 過去；已經有的話，把內容貼到最後。複製的檔案不會跟著 `git pull` 更新，規則改了要重新複製。
 
+若要在 Antigravity（G 家）啟用硬性 Token 防護（限制 `view_file` 超過 200 行全讀、單輪除錯迴圈與長對話步數提醒），把 `gemini/hooks/hooks.example.json` 裡的 `"anan-token-guard"` 區塊複製或合併進 `~/.gemini/config/hooks.json`（單一專案則放 `.agents/hooks.json`），並把 `<ANAN>` 換成實際路徑（JSON 內路徑請用 `/` 或 `\\`）。想暫時關閉時，在 `"anan-token-guard"` 內加上 `"enabled": false` 即可。
+
 掛完後各開一次工具，問它「你有哪些 Skill／讀到哪些全域規則」確認有載入；各家工具改版可能調整讀取位置，以當下實際結果為準。
 
 ---
