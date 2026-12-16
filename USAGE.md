@@ -63,6 +63,30 @@ Get-ChildItem "$HOME\anan-newbrain\gemini\skills" -Directory | ForEach-Object {
 
 若要在 Antigravity（G 家）啟用硬性 Token 防護（限制 `view_file` 超過 200 行全讀、單輪除錯迴圈與長對話步數提醒），把 `gemini/hooks/hooks.example.json` 裡的 `"anan-token-guard"` 區塊複製或合併進 `~/.gemini/config/hooks.json`（單一專案則放 `.agents/hooks.json`），並把 `<ANAN>` 換成實際路徑（JSON 內路徑請用 `/` 或 `\\`）。想暫時關閉時，在 `"anan-token-guard"` 內加上 `"enabled": false` 即可。
 
+#### 工具裝在 WSL 時
+
+`agy`、`codex`、`claude` 若在 WSL 內執行，讀的是 WSL 家目錄（`/home/<帳號>/`），不是 Windows 的 `C:\Users\<帳號>\`，上面的 PowerShell 掛載對它們無效，改在 WSL 執行以下步驟。repo 可以留在 Windows 端（`/mnt/c/...`），symlink 會跟著 `git pull` 更新；repo 搬家或改名後要重建。
+
+```bash
+ANAN=/mnt/c/Users/<帳號>/Documents/anan-newbrain
+mkdir -p ~/.gemini/skills ~/.gemini/config ~/.codex/skills ~/.claude/skills
+for d in "$ANAN"/gemini/skills/*/; do ln -s "${d%/}" ~/.gemini/skills/; done
+ln -s "$ANAN/codex/skills/anan-review" "$ANAN/codex/skills/anan-audit" ~/.codex/skills/
+ln -s "$ANAN/claude/skills/anan-spec" ~/.claude/skills/
+# WSL 沒有 python 指令、又無 sudo 時，在使用者目錄建立連結（~/.local/bin 需在 PATH 內）
+ln -s /usr/bin/python3 ~/.local/bin/python
+```
+
+入口檔一樣不要整份蓋掉，各家原本的人設與規範要保留：
+
+- `~/.gemini/GEMINI.md`：Antigravity 的引用語法是 `@[標籤](路徑)`，每個規則檔展開後上限 24KB。把原有人設與本 repo 規則並列引用，例如：
+  `@[人設](/mnt/c/Users/<帳號>/.gemini/config/rules/persona.md)` 與 `@[anan Gemini 規則](<ANAN>/gemini/GEMINI.md)`。
+- `~/.gemini/config/hooks.json`：照 `hooks.example.json`，`<ANAN>` 換成 `/mnt/c/...` 的 Linux 路徑。重開 `agy` 後，`~/.gemini/antigravity-cli/cli.log` 出現 `loaded 1 named hooks` 即生效。
+- `~/.codex/AGENTS.md`：Codex 不支援引用，把原有規範與 `<ANAN>/codex/AGENTS.md` 依序合併成一份；規則更新後要重新合併。
+- `~/.claude/CLAUDE.md`：不動，理由同上。
+
+三方取樣都要在同一環境（同為 WSL）執行 `work_version.py`，指紋才會一致。
+
 掛完後各開一次工具，問它「你有哪些 Skill／讀到哪些全域規則」確認有載入；各家工具改版可能調整讀取位置，以當下實際結果為準。
 
 ---
