@@ -81,7 +81,7 @@ ln -s /usr/bin/python3 ~/.local/bin/python
 
 - `~/.gemini/GEMINI.md`：Antigravity 的引用語法是 `@[標籤](路徑)`，每個規則檔展開後上限 24KB。把原有人設與本 repo 規則並列引用，例如：
   `@[人設](/mnt/c/Users/<帳號>/.gemini/config/rules/persona.md)` 與 `@[anan Gemini 規則](<ANAN>/gemini/GEMINI.md)`。
-- `~/.gemini/config/hooks.json`：照 `hooks.example.json`，`<ANAN>` 換成 `/mnt/c/...` 的 Linux 路徑。重開 `agy` 後，`~/.gemini/antigravity-cli/cli.log` 出現 `loaded 1 named hooks` 即生效。
+- `~/.gemini/config/hooks.json`：照 `hooks.example.json`，`<ANAN>` 換成 `/mnt/c/...` 的 Linux 路徑。重開 `agy` 後，`~/.gemini/antigravity-cli/cli.log` 的 `loaded N named hooks from N hooks.json file(s)` 數字比掛載前多 1 即生效（已裝的 plugin 也會帶 hooks.json，數字不一定是 1）。
 - `~/.codex/AGENTS.md`：Codex 不支援引用，把原有規範與 `<ANAN>/codex/AGENTS.md` 依序合併成一份；規則更新後要重新合併。
 - `~/.claude/CLAUDE.md`：不動，理由同上。
 

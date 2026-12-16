@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse hook: 限制 view_file 無界全讀大檔，避免消耗過多 Token。"""
+"""Antigravity PreToolUse hook: 限制讀檔工具無界全讀大檔，避免消耗過多 Token。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from pathlib import Path
 
 MAX_FULL_READ_LINES = 200
 MAX_SLICE_LINES = 250
+# agy CLI 的讀檔工具是 read_file（參數 Path）；Antigravity IDE／2.0 為 view_file（參數 AbsolutePath）。
+READ_TOOL_NAMES = ("read_file", "view_file")
 
 
 def _is_binary_sample(path: Path) -> bool:
@@ -37,14 +39,14 @@ def evaluate(payload: dict) -> dict:
     if not isinstance(tool_call, dict):
         return {}
 
-    if tool_call.get("name") != "view_file":
+    if tool_call.get("name") not in READ_TOOL_NAMES:
         return {}
 
     args = tool_call.get("args")
     if not isinstance(args, dict):
         return {}
 
-    raw_path = args.get("AbsolutePath")
+    raw_path = args.get("Path") or args.get("AbsolutePath")
     if not isinstance(raw_path, str) or not raw_path.strip():
         return {}
 
