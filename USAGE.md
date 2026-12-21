@@ -33,6 +33,8 @@ git clone https://github.com/branda-color/anan-newbrain.git "$HOME\anan-newbrain
 
 ### 3. 掛載（流程測順之後再做）
 
+Codex 自動審查的共用設定在 [codex/config.toml](codex/config.toml)。在執行 Codex 的環境中，將它複製到使用者家目錄的 `.codex/config.toml`（WSL 使用 Linux 家目錄）。若已有設定檔，只在第一個 `[...]` 區段之前新增或更新 `approvals_reviewer = "auto_review"`。重開 Codex 後，符合條件的命令會交由自動審查。
+
 測試期間**不用掛載**，照第三節的開場白直接指定檔案路徑即可。確定要長期使用時，再把各家的 Skill 用資料夾捷徑（Junction）連過去，不需要系統管理員權限：
 
 ```powershell
