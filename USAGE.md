@@ -61,7 +61,7 @@ Get-ChildItem "$HOME\anan-newbrain\gemini\skills" -Directory | ForEach-Object {
 - `~/.gemini/GEMINI.md`：同樣加一行 `@` 引用 `<ANAN>/gemini/GEMINI.md`。
 - `~/.codex/AGENTS.md`：沒有這個檔就直接複製 `<ANAN>\codex\AGENTS.md` 過去；已經有的話，把內容貼到最後。複製的檔案不會跟著 `git pull` 更新，規則改了要重新複製。
 
-若要在 Antigravity（G 家）啟用硬性 Token 防護（限制 `view_file` 超過 200 行全讀、單輪除錯迴圈與長對話步數提醒），把 `gemini/hooks/hooks.example.json` 裡的 `"anan-token-guard"` 區塊複製或合併進 `~/.gemini/config/hooks.json`（單一專案則放 `.agents/hooks.json`），並把 `<ANAN>` 換成實際路徑（JSON 內路徑請用 `/` 或 `\\`）。想暫時關閉時，在 `"anan-token-guard"` 內加上 `"enabled": false` 即可。
+若要在 Antigravity（G 家）啟用防護（`anan-token-guard` 限制 `view_file`／`read_file` 超過 200 行全讀與長對話步數提醒；`wsl-cmd-guard` 防呆 WSL 執行 `*.exe`／`docker` 漏關 stdin 或未設 timeout），直接將 `<ANAN>/gemini/hooks.json` 與 `<ANAN>/gemini/hooks` 掛進 `~/.gemini/config/` 即可（`hooks.json` 內已改用 `./hooks/...` 相對路徑，不需手動替換 `<ANAN>`）。想暫時關閉某組時，在對應區段內加上 `"enabled": false`。
 
 #### 工具裝在 WSL 時
 
@@ -73,6 +73,7 @@ mkdir -p ~/.gemini/skills ~/.gemini/config ~/.codex/skills ~/.claude/skills
 for d in "$ANAN"/gemini/skills/*/; do ln -s "${d%/}" ~/.gemini/skills/; done
 ln -s "$ANAN/codex/skills/anan-review" "$ANAN/codex/skills/anan-audit" ~/.codex/skills/
 ln -s "$ANAN/claude/skills/anan-spec" ~/.claude/skills/
+ln -s "$ANAN/gemini/hooks.json" "$ANAN/gemini/hooks" ~/.gemini/config/
 # WSL 沒有 python 指令、又無 sudo 時，在使用者目錄建立連結（~/.local/bin 需在 PATH 內）
 ln -s /usr/bin/python3 ~/.local/bin/python
 ```
@@ -81,7 +82,7 @@ ln -s /usr/bin/python3 ~/.local/bin/python
 
 - `~/.gemini/GEMINI.md`：Antigravity 的引用語法是 `@[標籤](路徑)`，每個規則檔展開後上限 24KB。把原有人設與本 repo 規則並列引用，例如：
   `@[人設](/mnt/c/Users/<帳號>/.gemini/config/rules/persona.md)` 與 `@[anan Gemini 規則](<ANAN>/gemini/GEMINI.md)`。
-- `~/.gemini/config/hooks.json`：照 `hooks.example.json`，`<ANAN>` 換成 `/mnt/c/...` 的 Linux 路徑。重開 `agy` 後，`~/.gemini/antigravity-cli/cli.log` 的 `loaded N named hooks from N hooks.json file(s)` 數字比掛載前多 1 即生效（已裝的 plugin 也會帶 hooks.json，數字不一定是 1）。
+- `~/.gemini/config/hooks.json` 與 `~/.gemini/config/hooks`：已在上方以 symlink 直接掛載 `<ANAN>/gemini/hooks.json` 與 `<ANAN>/gemini/hooks/`。重開 `agy` 後，`~/.gemini/antigravity-cli/cli.log` 的 `loaded N named hooks from N hooks.json file(s)` 數字比掛載前多 1 即生效（已裝的 plugin 也會帶 hooks.json，數字不一定是 1）。
 - `~/.codex/AGENTS.md`：Codex 不支援引用，把原有規範與 `<ANAN>/codex/AGENTS.md` 依序合併成一份；規則更新後要重新合併。
 - `~/.claude/CLAUDE.md`：不動，理由同上。
 
