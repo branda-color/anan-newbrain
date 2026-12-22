@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -28,21 +29,47 @@ def sample(directory, excludes=()):
     # Excluded paths (e.g. the shared issue folder) stay out of the fingerprint,
     # so appending handoff notes does not change the sampled code version.
     pathspec = ["--", *([".", *(f":(exclude){path}" for path in excludes)] if excludes else [])]
-    field(head)
-    diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"]
-    field(git(root, *diff, "--cached", "HEAD", *pathspec))
-    field(git(root, *diff, *pathspec))
-    names = git(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec)
-    for name in sorted(names.split(b"\0")):
-        if not name:
+    tracked = git(root, "ls-files", "--stage", "-z", *pathspec)
+    entries = {}
+    for record in tracked.split(b"\0"):
+        if record:
+            metadata, name = record.split(b"\t", 1)
+            mode, _, stage = metadata.split()
+            if stage != b"0":
+                raise ValueError(f"Unmerged path: {os.fsdecode(name)}")
+            entries[name] = mode
+    others = git(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec)
+    for name in others.split(b"\0"):
+        if name:
+            entries.setdefault(name, None)
+
+    for name, index_mode in sorted(entries.items()):
+        relative = Path(os.fsdecode(name))
+        path = root / relative
+        # Git can still list indexed descendants of a replaced directory.
+        if any((root / parent).is_symlink() for parent in relative.parents if parent.parts):
             continue
-        path = root / os.fsdecode(name)
-        field(name)
-        if path.is_symlink():
+        try:
+            mode = path.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if stat.S_ISDIR(mode):
+            if index_mode != b"160000":
+                if index_mode is None:
+                    raise ValueError(f"Cannot fingerprint embedded repository {path}")
+                continue
+            if not (path / ".git").exists():
+                raise ValueError(f"Submodule unavailable: {path}")
+            field(name)
+            field(b"submodule")
+            field(git(path, "rev-parse", "--verify", "HEAD").strip())
+        elif stat.S_ISLNK(mode):
+            field(name)
             field(b"link")
             field(os.fsencode(os.readlink(path)))
-        elif path.is_file():
-            field(b"file")
+        elif stat.S_ISREG(mode):
+            field(name)
+            field(b"executable" if mode & stat.S_IXUSR else b"file")
             content = hashlib.sha256()
             with path.open("rb") as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -50,7 +77,7 @@ def sample(directory, excludes=()):
             field(content.digest())
         else:
             raise ValueError(f"Cannot fingerprint {path}")
-    result = {"head": head.decode("ascii"), "worktree_sha256": digest.hexdigest()}
+    result = {"head": head.decode("ascii"), "content_sha256": digest.hexdigest()}
     if excludes:
         result["excluded"] = list(excludes)
     return result

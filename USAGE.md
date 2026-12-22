@@ -88,7 +88,7 @@ ln -s /usr/bin/python3 ~/.local/bin/python
 - `~/.codex/AGENTS.md`：Codex 不支援引用，把原有規範與 `<ANAN>/codex/AGENTS.md` 依序合併成一份；規則更新後要重新合併。
 - `~/.claude/CLAUDE.md`：不動，理由同上。
 
-三方取樣都要在同一環境（同為 WSL）執行 `work_version.py`，指紋才會一致。
+取樣比對 `content_sha256` 與排除範圍，HEAD 另供追溯。只暫存或提交相同內容不會改變內容指紋。三方取樣都要在同一環境（同為 WSL）執行 `work_version.py`，指紋才會一致。
 
 掛完後各開一次工具，問它「你有哪些 Skill／讀到哪些全域規則」確認有載入；各家工具改版可能調整讀取位置，以當下實際結果為準。
 
@@ -196,6 +196,6 @@ python "<ANAN>\claude\skills\anan-spec\scripts\issue_status.py"
 |---|---|
 | 掃描出現「無法判讀」或「注意」 | 有段落格式跟規則不符（標題、交棒欄、表格第一欄）。直接打開 issue 看，請寫錯的那一家在下一段補正，不要回頭改舊段落 |
 | Gemini 測前測後指紋不一致 | 測試產生了沒被忽略的檔案，或測試期間程式被改動。前者補 `.gitignore`，後者重測 |
-| Codex 說指紋跟交付不符 | Gemini 交付後有人動過程式。讓 Codex 對目前版本補測，或退回 Gemini 重交 |
+| Codex 說指紋跟交付不符 | 先核對排除範圍與受測內容；舊版 `worktree_sha256` 無法和新版內容指紋互比。讓 Codex 對目前版本補測，或退回 Gemini 重交 |
 | `python` 指令沒反應 | 見第一節第 1 點 |
 | 在 WSL 看到大量檔案被改 | WSL 的 Git 沒讀 Windows 的 `core.autocrlf=true`，只差換行符號。在該專案執行 `git config core.autocrlf true` |
