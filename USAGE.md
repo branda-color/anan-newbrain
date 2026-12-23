@@ -96,7 +96,7 @@ ln -s /usr/bin/python3 ~/.local/bin/python
 
 ## 二、每個業務專案做一次
 
-1. **issue 放在 `docs/issues/process/`**，結案後移到 `docs/issues/done/`；檔名 `YYYY-MM-DD-功能短名.md`（英文小寫加連字號），跟程式碼一起進 Git。第一次開單時 Claude 會建立。
+1. **issue 放在 `docs/issues/process/`**，結案後移到 `docs/issues/done/`；檔名 `YYYY-MM-DD-NN-功能短名.md`（`NN` 是當天的兩位數執行順序，從 01 起；功能短名英文小寫加連字號），跟程式碼一起進 Git。第一次開單時 Claude 會建立。
 2. **測試產生的檔案要被 `.gitignore` 排除**（覆蓋率報告、快取、暫存資料庫等）。沒排除的話，Gemini 測試前後的指紋永遠對不上。
 3. **流程腳本一律在主機上跑，不要放進容器**。專案自己的測試可以照原本習慣在容器裡跑；但 `work_version.py` 取樣必須三次都在同一個環境，主機與容器的 git 對換行的看法不同，指紋會對不上。
 
